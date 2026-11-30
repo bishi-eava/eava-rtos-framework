@@ -76,12 +76,14 @@ M5Stack AtomS3R の場合は `-e atoms3r` を指定します。ボタンを押�
 
 ## 文書
 
-HTML ファイルです。ブラウザで開いて読みます。
+ブラウザで読めます。
 
 | 文書 | 内容 |
 | --- | --- |
-| [docs/freertos_intro.html](docs/freertos_intro.html) | 前編：はじめての FreeRTOS。タスク、キュー、タイマ、割り込みなどの基礎 |
-| [docs/framework_guide.html](docs/framework_guide.html) | 後編：フレームワークの概要と利用ガイド。使い方の手順、決まり、関数の一覧 |
+| [前編：はじめての FreeRTOS](https://bishi-eava.github.io/eava-rtos-framework/freertos_intro.html) | タスク、キュー、タイマ、割り込みなどの基礎 |
+| [後編：概要と利用ガイド](https://bishi-eava.github.io/eava-rtos-framework/framework_guide.html) | フレームワークの考え方、使い方の手順、決まり、関数の一覧 |
+
+元のファイルは `docs/` にあります。手元で読むときは、HTML ファイルをブラウザで開いてください。
 
 関数ごとのくわしい仕様は、`framework/include` の各ヘッダファイルのコメントにあります。
 
