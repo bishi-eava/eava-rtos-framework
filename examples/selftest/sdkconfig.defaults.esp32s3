@@ -1,0 +1,3 @@
+# ESP32-S3(atoms3r)用の追加設定 : sdkconfig.defaults の後に読み込まれる
+# フラッシュ 8MB (M5Stack AtomS3R)
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y

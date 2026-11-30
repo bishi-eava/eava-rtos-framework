@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>はじめての FreeRTOS</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<svg class="defs" aria-hidden="true"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+<marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+<marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+
+<header class="top"><div>
+<div class="kicker">前編 ・ FreeRTOS の基礎</div>
+<h1>はじめての FreeRTOS</h1>
+<p>ESP32 でマイコンのプログラムを書き始めた人のための入門です。読み終えたら、後編の
+<a href="framework_guide.html">eava RTOS Framework 概要と利用ガイド</a> へ進んでください。</p>
+</div></header>
+
+<main>
+
+<nav class="toc"><b>もくじ</b>
+<ol>
+<li><a href="#why">なぜ RTOS を使うのか</a></li>
+<li><a href="#task">タスク</a></li>
+<li><a href="#sched">スケジューラと優先度</a></li>
+<li><a href="#state">タスクの4つの状態</a></li>
+<li><a href="#tick">tick（時間の刻み）</a></li>
+<li><a href="#queue">キュー</a></li>
+<li><a href="#share">共有データの落とし穴</a></li>
+<li><a href="#timer">ソフトウェアタイマ</a></li>
+<li><a href="#isr">割り込み</a></li>
+<li><a href="#mem">スタックとヒープ</a></li>
+<li><a href="#esp32">ESP32 ならではの点</a></li>
+<li><a href="#pit">よくある失敗</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="why"><span class="no">1</span>なぜ RTOS を使うのか</h2>
+
+<p>マイコンのプログラムは、いちばん単純には「1つの大きなループ」で書けます。ボタンを読み、LED を更新し、通信をして、また最初に戻る、という形です。
+これを<b>スーパーループ</b>と呼びます。</p>
+
+<p>仕事が少ないうちはこれで十分です。しかし仕事が増えると困ったことが起きます。
+通信に 2 秒かかると、その間ボタンは読まれず、LED も止まります。1つの仕事が長引くと、ほかの全部が待たされるのです。</p>
+
+<figure>
+<svg viewBox="0 0 720 300" role="img" aria-label="スーパーループとRTOSの比較">
+  <text x="170" y="24" class="l mid">スーパーループ</text>
+  <rect x="70" y="42" width="200" height="40" rx="8" class="b1"/><text x="170" y="67" class="mid">ボタンを読む</text>
+  <rect x="70" y="106" width="200" height="40" rx="8" class="b1"/><text x="170" y="131" class="mid">LED を更新する</text>
+  <rect x="70" y="170" width="200" height="56" rx="8" class="b3"/><text x="170" y="194" class="mid">通信する</text><text x="170" y="214" class="mid s t3">ここで 2 秒かかると…</text>
+  <path d="M170 82V104" class="ar"/><path d="M170 146V168" class="ar"/>
+  <path d="M70 198H36V62H68" class="ar"/>
+  <text x="170" y="256" class="mid s m">順番に1つずつ。1つが長引くと</text>
+  <text x="170" y="274" class="mid s m">ボタンも LED も止まる</text>
+
+  <path d="M360 20V285" class="ln dash"/>
+
+  <text x="540" y="24" class="l mid">RTOS</text>
+  <g>
+    <rect x="390" y="42" width="92" height="120" rx="8" class="b1"/><text x="436" y="68" class="mid">ボタン</text><text x="436" y="88" class="mid">タスク</text>
+    <path d="M420 112a16 16 0 1 1 6 26" class="ar1"/>
+    <rect x="494" y="42" width="92" height="120" rx="8" class="b1"/><text x="540" y="68" class="mid">LED</text><text x="540" y="88" class="mid">タスク</text>
+    <path d="M524 112a16 16 0 1 1 6 26" class="ar1"/>
+    <rect x="598" y="42" width="92" height="120" rx="8" class="b3"/><text x="644" y="68" class="mid">通信</text><text x="644" y="88" class="mid">タスク</text>
+    <path d="M628 112a16 16 0 1 1 6 26" class="ar3"/>
+  </g>
+  <rect x="390" y="182" width="300" height="44" rx="8" class="b4"/><text x="540" y="209" class="mid">スケジューラ（切り替え係）</text>
+  <path d="M436 180V164" class="ar"/><path d="M540 180V164" class="ar"/><path d="M644 180V164" class="ar"/>
+  <text x="540" y="256" class="mid s m">それぞれが自分のループを持つ。通信が長引いても</text>
+  <text x="540" y="274" class="mid s m">ボタンと LED は動き続ける</text>
+</svg>
+<figcaption>図1 スーパーループと RTOS の違い</figcaption>
+</figure>
+
+<p><b>RTOS</b>（リアルタイム OS）は、仕事を別々の「タスク」に分け、CPU をすばやく切り替えて、全部が同時に動いているように見せる仕組みです。
+<b>FreeRTOS</b> はその代表で、ESP32 の開発環境（ESP-IDF）に最初から組み込まれています。</p>
+
+<div class="point"><b>ここで覚えること</b>
+RTOS を使うと、仕事ごとにプログラムを分けて書けます。1つの仕事の待ち時間が、ほかの仕事を止めなくなります。</div>
+
+<!-- ============================================================ -->
+<h2 id="task"><span class="no">2</span>タスク</h2>
+
+<p><b>タスク</b>は、終わらないループを持った1つの関数です。それぞれが「自分だけがマイコンを使っている」つもりで書けます。</p>
+
+<pre><code><span class="cm">// LED を 0.5 秒ごとに反転させるタスク</span>
+static void led_task(void *arg)
+{
+    while (true)
+    {
+        toggle_led();
+        vTaskDelay(pdMS_TO_TICKS(500));   <span class="cm">// 500ms 休む。その間 CPU はほかのタスクへ譲られる</span>
+    }
+}
+
+<span class="cm">// タスクを作って動かし始める</span>
+xTaskCreatePinnedToCore(led_task,     <span class="cm">// タスクの関数</span>
+                        "led_task",   <span class="cm">// 名前(デバッグ用)</span>
+                        3072,         <span class="cm">// スタックサイズ [byte]</span>
+                        NULL,         <span class="cm">// 関数へ渡す引数</span>
+                        5,            <span class="cm">// 優先度(大きいほど優先)</span>
+                        NULL,         <span class="cm">// タスクハンドルの受け取り先</span>
+                        1);           <span class="cm">// 動かすコア</span></code></pre>
+
+<p>タスクを作るときに決めるものは、主に3つです。</p>
+
+<div class="cards">
+<div><b>スタックサイズ</b>そのタスク専用の作業用メモリです。関数の中の変数や、関数呼び出しの記録が置かれます。足りないと暴走します（<a href="#mem">10章</a>）。</div>
+<div><b>優先度</b>数字が大きいほど優先されます。ESP-IDF では 0〜24 が使えます（<a href="#sched">3章</a>）。</div>
+<div><b>コア</b>ESP32 には CPU が 2 つあります。どちらで動かすかを決めます（<a href="#esp32">11章</a>）。</div>
+</div>
+
+<figure>
+<svg viewBox="0 0 720 210" role="img" aria-label="タスクはそれぞれ専用のスタックを持つ">
+  <g>
+    <rect x="40" y="20" width="180" height="150" rx="10" class="b1"/>
+    <text x="130" y="46" class="mid l">ボタンタスク</text>
+    <text x="130" y="68" class="mid s m">優先度 6</text>
+    <rect x="60" y="84" width="140" height="70" rx="6" class="bx"/>
+    <rect x="60" y="124" width="140" height="30" rx="0" class="f1" opacity=".35"/>
+    <text x="130" y="108" class="mid s">専用スタック</text><text x="130" y="144" class="mid s">使用中</text>
+  </g>
+  <g>
+    <rect x="270" y="20" width="180" height="150" rx="10" class="b1"/>
+    <text x="360" y="46" class="mid l">LED タスク</text>
+    <text x="360" y="68" class="mid s m">優先度 5</text>
+    <rect x="290" y="84" width="140" height="70" rx="6" class="bx"/>
+    <rect x="290" y="136" width="140" height="18" class="f1" opacity=".35"/>
+    <text x="360" y="108" class="mid s">専用スタック</text><text x="360" y="150" class="mid s">使用中</text>
+  </g>
+  <g>
+    <rect x="500" y="20" width="180" height="150" rx="10" class="b1"/>
+    <text x="590" y="46" class="mid l">ログタスク</text>
+    <text x="590" y="68" class="mid s m">優先度 3</text>
+    <rect x="520" y="84" width="140" height="70" rx="6" class="bx"/>
+    <rect x="520" y="110" width="140" height="44" class="f1" opacity=".35"/>
+    <text x="590" y="102" class="mid s">専用スタック</text><text x="590" y="138" class="mid s">使用中</text>
+  </g>
+  <text x="360" y="196" class="mid s m">タスクごとに関数・優先度・専用スタックがある。スタックはほかのタスクと共有しない</text>
+</svg>
+<figcaption>図2 タスクの持ち物</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="sched"><span class="no">3</span>スケジューラと優先度</h2>
+
+<p>CPU は一度に1つのことしかできません。どのタスクに CPU を使わせるかを決めるのが<b>スケジューラ</b>です。ルールは単純です。</p>
+
+<div class="point"><b>スケジューラのルール</b>
+「いま動ける状態のタスク」の中で、<b>優先度がいちばん高いもの</b>を動かす。</div>
+
+<p>優先度の高いタスクが動けるようになると、スケジューラは動いている途中の低いタスクを<b>その場で中断</b>して、高いタスクへ切り替えます。
+これを<b>プリエンプション</b>（横取り）と呼びます。中断されたタスクは、あとで中断された場所から続きを実行します。</p>
+
+<figure>
+<svg viewBox="0 0 720 270" role="img" aria-label="優先度による切り替えのタイムライン">
+  <text x="14" y="54">タスクA</text><text x="14" y="72" class="s m">優先度 高</text>
+  <text x="14" y="114">タスクB</text><text x="14" y="132" class="s m">優先度 低</text>
+  <text x="14" y="174">アイドル</text><text x="14" y="192" class="s m">優先度 0</text>
+  <path d="M124 76H700M124 136H700M124 196H700" class="ln"/>
+  <!-- B runs -->
+  <rect x="130" y="100" width="130" height="34" rx="4" class="b1"/><text x="195" y="122" class="mid s">実行</text>
+  <!-- A preempts -->
+  <rect x="260" y="40" width="90" height="34" rx="4" class="b3"/><text x="305" y="62" class="mid s">実行</text>
+  <rect x="260" y="100" width="90" height="34" rx="4" class="b5"/><text x="305" y="122" class="mid s m">中断中</text>
+  <!-- B resumes -->
+  <rect x="350" y="100" width="100" height="34" rx="4" class="b1"/><text x="400" y="122" class="mid s">続きを実行</text>
+  <!-- idle -->
+  <rect x="450" y="160" width="110" height="34" rx="4" class="b5"/><text x="505" y="182" class="mid s m">アイドル</text>
+  <!-- A again -->
+  <rect x="560" y="40" width="70" height="34" rx="4" class="b3"/><text x="595" y="62" class="mid s">実行</text>
+  <rect x="630" y="160" width="66" height="34" rx="4" class="b5"/>
+  <!-- annotations -->
+  <path d="M260 226V140" class="ar3"/><text x="260" y="244" class="mid s t3">A が起きる → B を横取り</text>
+  <path d="M350 22V38" class="ar"/><text x="352" y="16" class="mid s m">A が待ちに入る → B が続きへ</text>
+  <path d="M505 226V198" class="ar"/><text x="520" y="244" class="mid s m">誰も動けない → アイドル</text>
+  <path d="M124 212H700" class="ar"/><text x="700" y="262" class="end s m">時間 →</text>
+</svg>
+<figcaption>図3 優先度の高いタスクが起きると、低いタスクは中断される</figcaption>
+</figure>
+
+<ul>
+<li><b>同じ優先度のタスク</b>が複数動けるときは、短い時間（1 tick）ずつ交代で動きます。</li>
+<li><b>動けるタスクが1つもない</b>ときは、FreeRTOS が自動で用意している<b>アイドルタスク</b>が動きます。アイドルの割合が高いほど、CPU に余裕があります。</li>
+</ul>
+
+<div class="warn"><b>注意：高い優先度のタスクは必ず「待つ」こと</b>
+高い優先度のタスクが待たずにループし続けると、それより低いタスクは永久に動けません。
+タスクは、やることがないときは必ず「待ち」（次章のブロック状態）に入るように作ります。</div>
+
+<!-- ============================================================ -->
+<h2 id="state"><span class="no">4</span>タスクの4つの状態</h2>
+
+<p>タスクはいつも、次の4つの状態のどれかにいます。</p>
+
+<figure>
+<svg viewBox="0 0 720 290" role="img" aria-label="タスクの状態遷移">
+  <rect x="60" y="100" width="170" height="70" rx="35" class="b1"/>
+  <text x="145" y="130" class="mid l">実行可能</text><text x="145" y="152" class="mid s m">Ready（順番待ち）</text>
+  <rect x="330" y="100" width="170" height="70" rx="35" class="b2"/>
+  <text x="415" y="130" class="mid l">実行中</text><text x="415" y="152" class="mid s m">Running</text>
+  <rect x="310" y="210" width="210" height="64" rx="32" class="b3"/>
+  <text x="415" y="238" class="mid l">ブロック</text><text x="415" y="258" class="mid s m">Blocked（何かを待っている）</text>
+  <rect x="560" y="20" width="140" height="60" rx="30" class="b5"/>
+  <text x="630" y="46" class="mid l">休止</text><text x="630" y="66" class="mid s m">Suspended</text>
+
+  <path d="M232 122H328" class="ar"/><text x="280" y="114" class="mid s">選ばれる</text>
+  <path d="M328 150H232" class="ar"/><text x="280" y="170" class="mid s">横取りされる</text>
+  <path d="M440 172V208" class="ar"/><text x="452" y="194" class="s">待ちに入る</text>
+  <path d="M308 242H145V172" class="ar"/><text x="60" y="264" class="s">待っていたものが来た／時間が来た</text>
+  <path d="M502 110L575 76" class="ar dash"/><path d="M560 56H240L170 98" class="ar dash"/>
+  <text x="350" y="46" class="mid s m">vTaskSuspend() / vTaskResume()（明示的に止める・再開する）</text>
+</svg>
+<figcaption>図4 タスクの状態。ふだん意識するのは「実行可能・実行中・ブロック」の3つ</figcaption>
+</figure>
+
+<div class="tbl"><table>
+<tr><th>状態</th><th>意味</th><th>CPU を使うか</th></tr>
+<tr><td>実行中</td><td>いま CPU を使って動いている</td><td>使う</td></tr>
+<tr><td>実行可能</td><td>動けるが、もっと優先度の高いタスクが動いているので順番待ち</td><td>使わない</td></tr>
+<tr><td>ブロック</td><td>時間の経過や、メッセージの到着などを待っている</td><td>使わない</td></tr>
+<tr><td>休止</td><td>プログラムから明示的に止められている</td><td>使わない</td></tr>
+</table></div>
+
+<p>大事なのは<b>ブロック</b>です。<code>vTaskDelay()</code> で時間を待つ、キューからの受信を待つ、といった「待ち」はすべてブロック状態で、その間 CPU はほかのタスクに回ります。
+よくできたプログラムでは、ほとんどのタスクがほとんどの時間ブロックしています。</p>
+
+<!-- ============================================================ -->
+<h2 id="tick"><span class="no">5</span>tick（時間の刻み）</h2>
+
+<p>FreeRTOS は、一定の間隔で発生する割り込みで時間を数えています。この1回分を <b>tick</b> と呼びます。
+時間の待ちやタイマは、すべて tick の整数倍で扱われます。</p>
+
+<figure>
+<svg viewBox="0 0 720 200" role="img" aria-label="tickの間隔">
+  <text x="20" y="46">100 Hz</text><text x="20" y="64" class="s m">1 tick = 10 ms</text>
+  <path d="M130 50H700" class="ln2"/>
+  <g class="ln2"><path d="M130 38V62M320 38V62M510 38V62M700 38V62"/></g>
+  <text x="130" y="84" class="mid s">0</text><text x="320" y="84" class="mid s">10 ms</text><text x="510" y="84" class="mid s">20 ms</text><text x="700" y="84" class="end s">30 ms</text>
+  <rect x="130" y="16" width="190" height="16" rx="3" class="b3"/><text x="225" y="29" class="mid s">これより短い待ちは指定できない</text>
+
+  <text x="20" y="136">1000 Hz</text><text x="20" y="154" class="s m">1 tick = 1 ms</text>
+  <path d="M130 140H700" class="ln2"/>
+  <g class="ln2"><path d="M130 128V152M149 132V148M168 132V148M187 132V148M206 132V148M225 132V148M244 132V148M263 132V148M282 132V148M301 132V148M320 128V152M339 132V148M358 132V148M377 132V148M396 132V148M415 132V148M434 132V148M453 132V148M472 132V148M491 132V148M510 128V152M529 132V148M548 132V148M567 132V148M586 132V148M605 132V148M624 132V148M643 132V148M662 132V148M681 132V148M700 128V152"/></g>
+  <text x="130" y="174" class="mid s">0</text><text x="320" y="174" class="mid s">10 ms</text><text x="510" y="174" class="mid s">20 ms</text><text x="700" y="174" class="end s">30 ms</text>
+</svg>
+<figcaption>図5 tick の周波数で、扱える時間の細かさが決まる</figcaption>
+</figure>
+
+<p>時間は tick 数で指定しますが、ミリ秒から変換するマクロ <code>pdMS_TO_TICKS()</code> を使うのが普通です。</p>
+
+<pre><code>vTaskDelay(pdMS_TO_TICKS(500));   <span class="cm">// 500ms 待つ</span>
+vTaskDelay(pdMS_TO_TICKS(5));     <span class="cm">// 100Hz のときは 0 tick になり、待たない!</span></code></pre>
+
+<div class="warn"><b>注意：ESP-IDF の既定は 100 Hz</b>
+ESP-IDF の初期設定は 100 Hz（1 tick = 10 ms）です。10 ms 未満の時間は 0 に切り捨てられます。
+eava RTOS Framework では、ESP32の動作周波数を最大値に設定する前提で<b>1000 Hz（1 tick = 1 ms）</b>としています。</div>
+
+<!-- ============================================================ -->
+<h2 id="queue"><span class="no">6</span>キュー</h2>
+
+<p>タスクどうしでデータを受け渡すための、いちばん基本の道具が<b>キュー</b>です。郵便受けのようなもので、
+送る側が後ろから入れ、受け取る側が前から取り出します。入れた順に出てきます。</p>
+
+<figure>
+<svg viewBox="0 0 720 230" role="img" aria-label="キューの動き">
+  <rect x="20" y="70" width="130" height="70" rx="10" class="b1"/><text x="85" y="100" class="mid l">送る</text><text x="85" y="122" class="mid">タスク</text>
+  <rect x="570" y="70" width="130" height="70" rx="10" class="b1"/><text x="635" y="100" class="mid l">受け取る</text><text x="635" y="122" class="mid">タスク</text>
+
+  <rect x="200" y="74" width="320" height="62" rx="8" class="bx"/>
+  <rect x="208" y="82" width="56" height="46" rx="5" class="bx dash"/>
+  <rect x="270" y="82" width="56" height="46" rx="5" class="bx dash"/>
+  <rect x="332" y="82" width="56" height="46" rx="5" class="b2"/><text x="360" y="110" class="mid">C</text>
+  <rect x="394" y="82" width="56" height="46" rx="5" class="b2"/><text x="422" y="110" class="mid">B</text>
+  <rect x="456" y="82" width="56" height="46" rx="5" class="b2"/><text x="484" y="110" class="mid">A</text>
+  <path d="M152 105H198" class="ar1"/><path d="M522 105H568" class="ar1"/>
+  <text x="360" y="60" class="mid s m">キュー（長さ 5 の例。いま 3 個入っている）</text>
+  <text x="175" y="160" class="mid s">後ろへ入れる</text>
+  <text x="545" y="160" class="mid s">前から取り出す</text>
+  <text x="360" y="196" class="mid s m">入れた順（A → B → C）に取り出される。データはキューの中へ「コピー」される</text>
+  <text x="360" y="216" class="mid s m">空のときに受け取ろうとしたタスクは、届くまでブロックして待つ</text>
+</svg>
+<figcaption>図6 キューは「先に入れたものが先に出る」箱の列</figcaption>
+</figure>
+
+<pre><code>QueueHandle_t queue = xQueueCreate(5, sizeof(uint32_t));   <span class="cm">// 長さ5、1個が4バイトのキュー</span>
+
+<span class="cm">// 送る側</span>
+uint32_t value = 123;
+xQueueSendToBack(queue, &amp;value, 0);            <span class="cm">// 満杯なら待たずに失敗を返す</span>
+
+<span class="cm">// 受け取る側(タスクのループの中)</span>
+uint32_t received;
+if (xQueueReceive(queue, &amp;received, portMAX_DELAY) == pdTRUE)   <span class="cm">// 届くまで待つ</span>
+{
+    <span class="cm">// received を使った処理</span>
+}</code></pre>
+
+<p>キューには3つの大事な性質があります。</p>
+
+<div class="cards">
+<div><b>コピーされる</b>送ったデータはキューの中に複製されます。送ったあとで元の変数を書き換えても、受け取る側には影響しません。</div>
+<div><b>待てる</b>空のキューから受け取ろうとすると、届くまでブロックします。「仕事が来るまで寝て待つ」タスクが簡単に書けます。</div>
+<div><b>あふれる</b>長さは作るときに決めます。満杯のときに送ると失敗します。受け取る側が遅いと起こります。</div>
+</div>
+
+<div class="note"><b>大きなデータを送りたいとき</b>
+キューの1個の大きさは作るときに固定されます。大きなデータは、メモリを確保してそこへ書き、キューには<b>その場所（ポインタ）だけ</b>を入れるのが定番です。
+ただし「そのメモリを誰がいつ解放するか」を決めておかないと、解放忘れや二重解放が起こります。eava RTOS Framework はこの決まりを用意しています。</div>
+
+<!-- ============================================================ -->
+<h2 id="share"><span class="no">7</span>共有データの落とし穴</h2>
+
+<p>複数のタスクが<b>同じ変数</b>を読み書きすると、思わぬ壊れ方をします。タスクはいつ中断されるかわからないからです。</p>
+
+<figure>
+<svg viewBox="0 0 720 250" role="img" aria-label="共有変数の競合と、キューによる解決">
+  <text x="175" y="24" class="mid l">危ない：2つのタスクが同じ変数を書く</text>
+  <rect x="30" y="50" width="110" height="50" rx="8" class="b1"/><text x="85" y="80" class="mid">タスクA</text>
+  <rect x="210" y="50" width="110" height="50" rx="8" class="b1"/><text x="265" y="80" class="mid">タスクB</text>
+  <rect x="110" y="150" width="130" height="50" rx="8" class="b3"/><text x="175" y="172" class="mid">count</text><text x="175" y="190" class="mid s t3">壊れることがある</text>
+  <path d="M95 102L150 148" class="ar3"/><path d="M255 102L200 148" class="ar3"/>
+  <text x="175" y="226" class="mid s m">A が「読んで足して書く」途中で B に横取りされると、</text>
+  <text x="175" y="244" class="mid s m">片方の更新が消える</text>
+
+  <path d="M360 14V240" class="ln dash"/>
+
+  <text x="545" y="24" class="mid l">安全：持ち主を1つにして、頼んで変えてもらう</text>
+  <rect x="390" y="50" width="110" height="50" rx="8" class="b1"/><text x="445" y="80" class="mid">タスクA</text>
+  <rect x="590" y="50" width="110" height="50" rx="8" class="b1"/><text x="645" y="80" class="mid">タスクB</text>
+  <rect x="455" y="124" width="180" height="26" rx="5" class="bx"/><text x="545" y="142" class="mid s">キュー</text>
+  <rect x="455" y="160" width="180" height="50" rx="8" class="b2"/><text x="545" y="182" class="mid">持ち主タスク</text><text x="545" y="200" class="mid s t2">count を書くのはここだけ</text>
+  <path d="M455 102L505 122" class="ar1"/><path d="M635 102L585 122" class="ar1"/>
+  <text x="545" y="236" class="mid s m">依頼はキューに並び、1つずつ順番に処理される</text>
+</svg>
+<figcaption>図7 共有データの競合と、キューを使った解決</figcaption>
+</figure>
+
+<p>対策は2つあります。</p>
+
+<ul>
+<li><b>ミューテックス</b>（鍵）：変数を使う前に鍵を取り、使い終わったら返します。鍵を持っている間、ほかのタスクは待たされます。
+確実ですが、鍵の返し忘れや、2つの鍵を互いに待ち合って止まる（デッドロック）といった事故が起こりえます。</li>
+<li><b>持ち主を1つに決める</b>：データを書き換えるのは1つのタスクだけにして、ほかのタスクはキューで「変えてください」と頼みます。
+依頼は1つずつ順番に処理されるので、鍵がいりません。</li>
+</ul>
+
+<div class="point"><b>ここで覚えること</b>
+eava RTOS Framework は2つめの方法、つまり<b>「タスクどうしはキューのメッセージでやり取りする」</b>を基本にしています。
+共有変数をなるべく作らないことで、原因のわかりにくい不具合を減らします。</div>
+
+<!-- ============================================================ -->
+<h2 id="timer"><span class="no">8</span>ソフトウェアタイマ</h2>
+
+<p>「1秒後に1回」「20 ms ごとに繰り返し」のように、決まった時間に関数を呼んでもらう仕組みが<b>ソフトウェアタイマ</b>です。</p>
+
+<p>気をつける点は、タイマで呼ばれる関数（コールバック）が<b>自分のタスクではなく、「タイマサービスタスク」という専用のタスクの上で動く</b>ことです。
+タイマは全部このタスク1つで処理されます。</p>
+
+<figure>
+<svg viewBox="0 0 720 220" role="img" aria-label="タイマサービスタスクとコールバック">
+  <rect x="30" y="40" width="250" height="140" rx="10" class="b3"/>
+  <text x="155" y="66" class="mid l">タイマサービスタスク</text>
+  <text x="155" y="86" class="mid s m">FreeRTOS が用意。全タイマで共用</text>
+  <rect x="52" y="100" width="206" height="30" rx="5" class="bx"/><text x="155" y="120" class="mid s">タイマ1 のコールバック</text>
+  <rect x="52" y="138" width="206" height="30" rx="5" class="bx"/><text x="155" y="158" class="mid s">タイマ2 のコールバック</text>
+
+  <rect x="400" y="96" width="120" height="30" rx="5" class="bx"/><text x="460" y="116" class="mid s">キュー</text>
+  <rect x="560" y="80" width="140" height="62" rx="10" class="b1"/><text x="630" y="108" class="mid">自分のタスク</text><text x="630" y="128" class="mid s m">実際の処理はここで</text>
+  <path d="M260 113H398" class="ar3"/><path d="M522 111H558" class="ar1"/>
+  <text x="332" y="98" class="mid s t3">「時間です」と</text><text x="332" y="134" class="mid s t3">送るだけ</text>
+  <text x="360" y="206" class="mid s m">コールバックで長い処理をすると、ほかのタイマ全部が遅れる</text>
+</svg>
+<figcaption>図8 コールバックでは「知らせるだけ」にして、処理は自分のタスクで行う</figcaption>
+</figure>
+
+<div class="warn"><b>注意：コールバックは短く</b>
+コールバックの中で時間のかかる処理や待ちを行うと、ほかのタイマが全部遅れます。
+コールバックでは自分のタスクへ「時間になった」と知らせるだけにして、実際の処理は自分のタスクで行います。</div>
+
+<!-- ============================================================ -->
+<h2 id="isr"><span class="no">9</span>割り込み</h2>
+
+<p><b>割り込み</b>は、ピンの変化や受信完了などのハードウェアの出来事で、いま動いている処理を止めてすぐに呼ばれる関数です。
+どのタスクよりも優先されます。</p>
+
+<p>割り込みの中では、守ることが3つあります。</p>
+
+<ul>
+<li><b>とにかく短く終える。</b>長い処理はタスクに任せます。</li>
+<li><b>待ってはいけない。</b><code>vTaskDelay()</code> や、待ち時間つきの受信は使えません。</li>
+<li><b>割り込み用の関数を使う。</b>FreeRTOS の関数には、名前の最後に <code>FromISR</code> が付いた割り込み専用のものがあります
+（例：<code>xQueueSendToBackFromISR()</code>）。ふつうの関数を割り込みから呼んではいけません。</li>
+</ul>
+
+<p>定番の形は、タイマのコールバックと同じです。割り込みではキューで「起きたこと」を知らせるだけにして、処理はタスクで行います。</p>
+
+<!-- ============================================================ -->
+<h2 id="mem"><span class="no">10</span>スタックとヒープ</h2>
+
+<p>マイコンのメモリは限られています。FreeRTOS では、メモリの使い方が2種類あります。</p>
+
+<figure>
+<svg viewBox="0 0 720 250" role="img" aria-label="スタックとヒープ">
+  <text x="190" y="24" class="mid l">スタック（タスクごとに専用）</text>
+  <g>
+    <rect x="50" y="44" width="70" height="150" rx="5" class="bx"/><rect x="50" y="124" width="70" height="70" class="f1" opacity=".35"/>
+    <path d="M44 104H126" class="ar3 dash" style="marker-end:none"/>
+    <text x="85" y="214" class="mid s">タスクA</text>
+    <rect x="160" y="44" width="70" height="150" rx="5" class="bx"/><rect x="160" y="64" width="70" height="130" class="f3" opacity=".45"/>
+    <path d="M154 52H236" class="ar3 dash" style="marker-end:none"/>
+    <text x="195" y="214" class="mid s">タスクB</text>
+    <rect x="270" y="44" width="70" height="150" rx="5" class="bx"/><rect x="270" y="150" width="70" height="44" class="f1" opacity=".35"/>
+    <path d="M264 140H346" class="ar3 dash" style="marker-end:none"/>
+    <text x="305" y="214" class="mid s">タスクC</text>
+  </g>
+  
+  <text x="240" y="60" class="s t3">ぎりぎり！</text>
+  <text x="190" y="240" class="mid s m">点線＝これまでにいちばん使ったところ</text>
+
+  <path d="M385 14V240" class="ln dash"/>
+
+  <text x="550" y="24" class="mid l">ヒープ（全体で共用）</text>
+  <rect x="420" y="60" width="270" height="56" rx="5" class="bx"/>
+  <rect x="420" y="60" width="60" height="56" class="f2" opacity=".4"/>
+  <rect x="500" y="60" width="34" height="56" class="f2" opacity=".4"/>
+  <rect x="560" y="60" width="50" height="56" class="f2" opacity=".4"/>
+  <text x="555" y="140" class="mid s">色の部分＝確保中、それ以外＝空き</text>
+  <text x="555" y="176" class="mid s m">malloc() で確保し、free() で返す。</text>
+  <text x="555" y="196" class="mid s m">返し忘れると空きが減り続ける（メモリリーク）</text>
+</svg>
+<figcaption>図9 スタックはタスクごと、ヒープは全体で共用</figcaption>
+</figure>
+
+<h3>スタック</h3>
+<p>関数の中の変数や、関数呼び出しの記録が置かれます。タスクを作るときにサイズを決め、あとから増やせません。</p>
+<ul>
+<li>足りなくなると、隣のメモリを壊して暴走します（<b>スタックオーバーフロー</b>）。原因がわかりにくい不具合の代表です。</li>
+<li>関数の中に大きな配列を置く、<code>printf</code> 系の関数を使う、関数を深く呼び出す、といった使い方で多く消費します。</li>
+<li><code>uxTaskGetStackHighWaterMark()</code> で「これまでの最小の残り」を調べられます。残りが少ないタスクはサイズを増やします。</li>
+</ul>
+
+<h3>ヒープ</h3>
+<p>実行中に必要なだけ確保して、使い終わったら返すメモリです。<code>malloc()</code> で確保し、<code>free()</code> で返します。</p>
+<ul>
+<li>返し忘れると空きが減り続け、いつか確保できなくなります（<b>メモリリーク</b>）。</li>
+<li>確保は失敗することがあります。戻り値が <code>NULL</code> でないかを必ず確かめます。</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="esp32"><span class="no">11</span>ESP32 ならではの点</h2>
+
+<p>ESP32 の FreeRTOS は、ESP32 向けに手が加えられています。教科書的な FreeRTOS と違う点を押さえておきましょう。</p>
+
+<figure>
+<svg viewBox="0 0 720 252" role="img" aria-label="ESP32の2つのコア">
+  <rect x="30" y="20" width="310" height="170" rx="12" class="b3"/>
+  <text x="185" y="48" class="mid l">コア 0</text><text x="185" y="68" class="mid s m">無線などシステム側の処理が多い</text>
+  <rect x="50" y="84" width="130" height="38" rx="6" class="bx"/><text x="115" y="108" class="mid s">Wi-Fi</text>
+  <rect x="190" y="84" width="130" height="38" rx="6" class="bx"/><text x="255" y="108" class="mid s">Bluetooth</text>
+  <rect x="50" y="132" width="130" height="38" rx="6" class="bx"/><text x="115" y="156" class="mid s">app_main</text>
+
+  <rect x="380" y="20" width="310" height="170" rx="12" class="b1"/>
+  <text x="535" y="48" class="mid l">コア 1</text><text x="535" y="68" class="mid s m">アプリのタスクを置くことが多い</text>
+  <rect x="400" y="84" width="130" height="38" rx="6" class="bx"/><text x="465" y="108" class="mid s">アプリのタスクA</text>
+  <rect x="540" y="84" width="130" height="38" rx="6" class="bx"/><text x="605" y="108" class="mid s">アプリのタスクB</text>
+  <rect x="400" y="132" width="130" height="38" rx="6" class="bx"/><text x="465" y="156" class="mid s">アプリのタスクC</text>
+  <text x="360" y="216" class="mid s m">これは既定の配置。2つのコアは本当に同時に動く</text>
+  <text x="360" y="238" class="mid s m">タイマサービスタスクは、既定ではコアを決めず、空いているほうで動く</text>
+</svg>
+<figcaption>図10 ESP32 の2つのコアと、既定のタスク配置</figcaption>
+</figure>
+
+<div class="tbl"><table>
+<tr><th>項目</th><th>ESP32（ESP-IDF）での扱い</th></tr>
+<tr><td>CPU の数</td><td>ESP32 や ESP32-S3 は 2 コアです。2つのタスクが<b>本当に同時に</b>動きます。共有データの危険は1コアのときより大きくなります。</td></tr>
+<tr><td>コアの指定</td><td><code>xTaskCreatePinnedToCore()</code> でタスクを動かすコアを決めます。Wi-Fi や Bluetooth は既定でコア 0 で動くので、アプリのタスクはコア 1 に置くのが定番です。</td></tr>
+<tr><td>プログラムの入口</td><td><code>main()</code> ではなく <code>app_main()</code> です。呼ばれた時点で FreeRTOS はすでに動いていて、<code>app_main()</code> 自身も1つのタスクです。</td></tr>
+<tr><td>スタックサイズの単位</td><td><b>バイト</b>です。本来の FreeRTOS は「ワード」単位（32 ビットのマイコンでは 1 ワード＝4 バイト）なので、ほかの資料を読むときは注意します。たとえば、ほかのマイコン向けの資料にある「スタック 256」は 1,024 バイトの意味で、ESP32 でそのまま 256 と書くと小さすぎます。</td></tr>
+<tr><td>tick</td><td>既定は 100 Hz。設定（<code>CONFIG_FREERTOS_HZ</code>）で変えられます。</td></tr>
+<tr><td>ウォッチドッグ</td><td>アイドルタスクが長時間（既定 5 秒）動けないと、タスクウォッチドッグが警告を出します。待たずに回り続けるタスクがある合図です。</td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="pit"><span class="no">12</span>よくある失敗</h2>
+
+<div class="tbl"><table>
+<tr><th>症状</th><th>よくある原因</th><th>対処</th></tr>
+<tr><td>ときどきリセットする、おかしな動きをする</td><td>スタック不足</td><td>スタックの残りを調べて、少ないタスクのサイズを増やす</td></tr>
+<tr><td>ウォッチドッグの警告が出る</td><td>待たずにループし続けるタスクがある</td><td>やることがないときは、受信待ちや <code>vTaskDelay()</code> で待つ</td></tr>
+<tr><td>低い優先度のタスクが動かない</td><td>高い優先度のタスクが CPU を放さない</td><td>同上。優先度の付け方も見直す</td></tr>
+<tr><td>短い待ちが効かない</td><td>tick より短い時間を指定している</td><td>tick の周波数を確認する（<a href="#tick">5章</a>）</td></tr>
+<tr><td>値がたまにおかしくなる</td><td>複数のタスクが同じ変数を書いている</td><td>持ち主を1つにして、キューで頼む（<a href="#share">7章</a>）</td></tr>
+<tr><td>長く動かすと止まる</td><td>メモリの返し忘れ</td><td>ヒープの空きを定期的に表示して、減り続けていないか見る</td></tr>
+<tr><td>送ったはずのデータが届かない</td><td>キューが満杯で送信に失敗している</td><td>送信の戻り値を確かめる。キューの長さや受け取る側の処理時間を見直す</td></tr>
+<tr><td>タイマが遅れる</td><td>タイマのコールバックで長い処理をしている</td><td>コールバックでは知らせるだけにする（<a href="#timer">8章</a>）</td></tr>
+</table></div>
+
+<h2 id="next"><span class="no">→</span>次へ</h2>
+
+<p>ここまでで、FreeRTOS の道具がひと通りそろいました。ただ、道具があるだけでは「タスクをどう分け、どう連絡させるか」は人によってばらばらになります。
+その決まりごとをまとめたものが eava RTOS Framework です。</p>
+
+<p>後編：<a href="framework_guide.html"><b>eava RTOS Framework for ESP32 概要と利用ガイド</b></a></p>
+
+<footer>eava RTOS Framework for ESP32 ・ 解説資料（前編） ・ Copyright (c) 2026 eava,LLC.</footer>
+</main>
+</body>
+</html>

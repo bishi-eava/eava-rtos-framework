@@ -1,0 +1,3 @@
+# ESP32(esp32dev)用の追加設定 : sdkconfig.defaults の後に読み込まれる
+# フラッシュ 4MB (ESP32-DevKitC)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y

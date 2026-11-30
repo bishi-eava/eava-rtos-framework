@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+# 生成される設定(sdkconfig.defaults* から作られる。変更は sdkconfig.defaults* に書く)
+sdkconfig.*
+!sdkconfig.defaults*

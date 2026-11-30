@@ -1,0 +1,23 @@
+# erf minimal example : sdkconfigの既定値
+# 変更後は sdkconfig.<環境名> を削除してから再ビルドすること(削除しないと反映されない)
+
+# --- フレームワークが前提とする設定 ---
+# tick 1000Hz (1tick = 1ms)
+CONFIG_FREERTOS_HZ=1000
+# タイマサービスタスク : アプリのタスクより高い優先度にし、自タスク宛タイマの満了を遅らせない
+CONFIG_FREERTOS_TIMER_TASK_PRIORITY=20
+CONFIG_FREERTOS_TIMER_TASK_STACK_DEPTH=4096
+CONFIG_FREERTOS_TIMER_QUEUE_LENGTH=20
+# タスクWDT発火時はパニック(再起動)
+CONFIG_ESP_TASK_WDT_PANIC=y
+# タスク一覧・実行時間統計
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+
+# --- ハードウェア・デバッグ ---
+# CPU 240MHz
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# フラッシュ 80MHz (容量はチップごとの sdkconfig.defaults.esp32 / sdkconfig.defaults.esp32s3 で指定する)
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+# ヒープ破壊検出(全面)
+CONFIG_HEAP_POISONING_COMPREHENSIVE=y

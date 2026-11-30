@@ -1,0 +1,6 @@
+# エディタの個人設定(PCごとのパスが入るため公開しない)
+.vscode/
+# macOS
+.DS_Store
+# 設計メモ(公開しない)
+FRAMEWORK_DESIGN.md

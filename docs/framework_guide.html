@@ -1,0 +1,1027 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eava RTOS Framework 利用ガイド</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<svg class="defs" aria-hidden="true"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+<marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+<marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+</defs></svg>
+
+<header class="top"><div>
+<div class="kicker">後編 ・ フレームワークの使い方</div>
+<h1>eava RTOS Framework for ESP32<br>概要と利用ガイド</h1>
+<p>タスクの分け方と連絡の仕方をそろえるための、小さなフレームワークです。
+FreeRTOS が初めての人は、先に前編の <a href="freertos_intro.html">はじめての FreeRTOS</a> を読んでください。</p>
+</div></header>
+
+<main>
+
+<nav class="toc"><b>もくじ</b>
+<ol>
+<li><a href="#what">これは何か</a></li>
+<li><a href="#idea">4つの基本ルール</a></li>
+<li><a href="#msg">メッセージの形</a></li>
+<li><a href="#ptr">大きなデータの送り方</a></li>
+<li><a href="#task">タスクの動き方</a></li>
+<li><a href="#state">状態遷移テーブル</a></li>
+<li><a href="#timer">タイマ</a></li>
+<li><a href="#reply">返事をもらう</a></li>
+<li><a href="#howto">使い方：タスクを1つ作る</a></li>
+<li><a href="#sample">サンプルを動かす</a></li>
+<li><a href="#debug">動きを確かめる</a></li>
+<li><a href="#rule">守ること</a></li>
+<li><a href="#api">関数の早見表</a></li>
+<li><a href="#trouble">困ったとき</a></li>
+</ol></nav>
+
+<!-- ============================================================ -->
+<h2 id="what"><span class="no">1</span>これは何か</h2>
+
+<p>FreeRTOS には、タスク・キュー・タイマといった道具がそろっています。しかし「タスクをどう分け、どう連絡させるか」は決まっていません。
+人やプロジェクトごとに書き方が変わると、読むのも直すのも大変になります。</p>
+
+<p><b>eava RTOS Framework for ESP32</b>（略して <code>erf</code>）は、その書き方をそろえるためのものです。合同会社イーヴァの過去のプロジェクトで使ってきた作り方を整理してまとめました。</p>
+
+<figure>
+<svg viewBox="0 0 720 300" role="img" aria-label="フレームワークの位置づけ">
+  <rect x="30" y="20" width="660" height="92" rx="10" class="b1"/>
+  <text x="50" y="72" class="l">あなたのアプリ</text>
+  <rect x="210" y="34" width="140" height="64" rx="8" class="bx"/><text x="280" y="62" class="mid">ボタンタスク</text><text x="280" y="82" class="mid s m">やることだけ書く</text>
+  <rect x="366" y="34" width="140" height="64" rx="8" class="bx"/><text x="436" y="62" class="mid">LED タスク</text><text x="436" y="82" class="mid s m">やることだけ書く</text>
+  <rect x="522" y="34" width="140" height="64" rx="8" class="bx"/><text x="592" y="62" class="mid">ログタスク</text><text x="592" y="82" class="mid s m">やることだけ書く</text>
+
+  <rect x="30" y="124" width="660" height="92" rx="10" class="b4"/>
+  <text x="50" y="164" class="l">eava RTOS</text><text x="50" y="186" class="l">Framework</text>
+  <rect x="210" y="138" width="104" height="64" rx="8" class="bx"/><text x="262" y="166" class="mid s">メッセージ</text><text x="262" y="184" class="mid s m">送る・受ける</text>
+  <rect x="326" y="138" width="104" height="64" rx="8" class="bx"/><text x="378" y="166" class="mid s">タスク</text><text x="378" y="184" class="mid s m">起動・振り分け</text>
+  <rect x="442" y="138" width="104" height="64" rx="8" class="bx"/><text x="494" y="166" class="mid s">タイマ</text><text x="494" y="184" class="mid s m">時間の知らせ</text>
+  <rect x="558" y="138" width="104" height="64" rx="8" class="bx"/><text x="610" y="166" class="mid s">デバッグ</text><text x="610" y="184" class="mid s m">状態の一覧</text>
+
+  <rect x="30" y="228" width="660" height="52" rx="10" class="b5"/>
+  <text x="50" y="260" class="l">FreeRTOS / ESP-IDF</text>
+  <text x="670" y="260" class="end s m">タスク・キュー・タイマ・メモリ</text>
+</svg>
+<figcaption>図1 フレームワークは、アプリと FreeRTOS の間に入る薄い層</figcaption>
+</figure>
+
+<p>フレームワークが引き受けるのは、どのタスクにも共通する「受信を待つ → 中身を見て処理を選ぶ → 後片付けをする」という繰り返しです。
+あなたが書くのは、<b>「このコマンドが来たら何をするか」</b>だけになります。</p>
+
+<div class="cards">
+<div><b>書き方がそろう</b>どのタスクも同じ形になります。ほかの人のタスクも読みやすくなります。</div>
+<div><b>順番が守られる</b>仕事はメッセージとして1列に並び、届いた順に1つずつ処理されます。</div>
+<div><b>不具合が見つけやすい</b>送信の失敗、捨てられたメッセージ、メモリの返し忘れを数えて一覧で見られます。</div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="idea"><span class="no">2</span>4つの基本ルール</h2>
+
+<figure>
+<svg viewBox="0 0 720 330" role="img" aria-label="4つの基本ルール">
+  <!-- 1 -->
+  <rect x="20" y="16" width="330" height="140" rx="10" class="bx"/>
+  <circle cx="46" cy="42" r="14" class="f1"/><text x="46" y="47" class="mid w">1</text>
+  <text x="70" y="47" class="l">小さいタスクに分ける</text>
+  <rect x="44" y="72" width="80" height="40" rx="6" class="b1"/><text x="84" y="97" class="mid s">ボタン</text>
+  <rect x="144" y="72" width="80" height="40" rx="6" class="b1"/><text x="184" y="97" class="mid s">LED</text>
+  <rect x="244" y="72" width="80" height="40" rx="6" class="b1"/><text x="284" y="97" class="mid s">ログ</text>
+  <text x="185" y="138" class="mid s m">1つのタスクは1つの役割だけを持つ</text>
+  <!-- 2 -->
+  <rect x="370" y="16" width="330" height="140" rx="10" class="bx"/>
+  <circle cx="396" cy="42" r="14" class="f1"/><text x="396" y="47" class="mid w">2</text>
+  <text x="420" y="47" class="l">連絡はメッセージで</text>
+  <rect x="394" y="72" width="80" height="40" rx="6" class="b1"/><text x="434" y="97" class="mid s">ボタン</text>
+  <rect x="504" y="78" width="74" height="28" rx="4" class="b2"/><text x="541" y="97" class="mid s">点灯して</text>
+  <rect x="596" y="72" width="80" height="40" rx="6" class="b1"/><text x="636" y="97" class="mid s">LED</text>
+  <path d="M476 92H502" class="ar1"/><path d="M580 92H594" class="ar1"/>
+  <text x="535" y="138" class="mid s m">相手の変数や内部の関数に直接さわらない</text>
+  <!-- 3 -->
+  <rect x="20" y="172" width="330" height="140" rx="10" class="bx"/>
+  <circle cx="46" cy="198" r="14" class="f1"/><text x="46" y="203" class="mid w">3</text>
+  <text x="70" y="203" class="l">自分への仕事もメッセージで</text>
+  <rect x="130" y="226" width="110" height="44" rx="6" class="b1"/><text x="185" y="253" class="mid s">自分のタスク</text>
+  <path d="M240 240C290 222 290 274 242 258" class="ar1"/>
+  <text x="185" y="294" class="mid s m">ほかから来た仕事と同じ列に並び、順番が守られる</text>
+  <!-- 4 -->
+  <rect x="370" y="172" width="330" height="140" rx="10" class="bx"/>
+  <circle cx="396" cy="198" r="14" class="f3"/><text x="396" y="203" class="mid w">4</text>
+  <text x="420" y="203" class="l">すぐ済むものは関数で</text>
+  <rect x="412" y="228" width="110" height="40" rx="6" class="b1"/><text x="467" y="253" class="mid s">呼ぶ側</text>
+  <rect x="566" y="228" width="110" height="40" rx="6" class="b3"/><text x="621" y="253" class="mid s">値を読むだけ</text>
+  <path d="M524 248H564" class="ar3"/>
+  <text x="535" y="294" class="mid s m">例外：状態を変えない、すぐ終わる参照や計算</text>
+</svg>
+<figcaption>図2 フレームワークの4つの基本ルール</figcaption>
+</figure>
+
+<h3>なぜ「自分への仕事」までメッセージにするのか</h3>
+
+<p>たとえば LED タスクが、点滅のために 0.25 秒ごとに LED を反転させるとします。これを自分の中で直接実行すると、
+ほかのタスクから届いた「消灯して」という依頼と、どちらが先に処理されるかがわかりにくくなります。</p>
+
+<p>「反転の時間です」もメッセージにして同じ列に並べれば、<b>すべての仕事が届いた順に1つずつ処理されます</b>。
+途中で割り込まれることがないので、「反転している最中に消灯が来たら？」といった心配がなくなります。</p>
+
+<figure>
+<svg viewBox="0 0 720 150" role="img" aria-label="1つの列に並ぶ仕事">
+  <rect x="24" y="22" width="120" height="36" rx="6" class="b1"/><text x="84" y="45" class="mid s">ボタンタスク</text>
+  <rect x="24" y="86" width="120" height="36" rx="6" class="b3"/><text x="84" y="109" class="mid s">自分のタイマ</text>
+  <rect x="210" y="44" width="330" height="56" rx="8" class="bx"/>
+  <rect x="220" y="52" width="72" height="40" rx="5" class="b3"/><text x="256" y="77" class="mid s">反転</text>
+  <rect x="298" y="52" width="72" height="40" rx="5" class="b2"/><text x="334" y="77" class="mid s">消灯</text>
+  <rect x="376" y="52" width="72" height="40" rx="5" class="b3"/><text x="412" y="77" class="mid s">反転</text>
+  <rect x="454" y="52" width="72" height="40" rx="5" class="b2"/><text x="490" y="77" class="mid s">点滅</text>
+  <path d="M146 40L208 62" class="ar1"/><path d="M146 104L208 84" class="ar3"/>
+  <rect x="590" y="44" width="110" height="56" rx="8" class="b1"/><text x="645" y="68" class="mid">LED タスク</text><text x="645" y="88" class="mid s m">右から1つずつ</text>
+  <path d="M542 72H588" class="ar1"/>
+  <text x="375" y="130" class="mid s m">LED タスクのキュー。出どころが違っても同じ列に並ぶ</text>
+</svg>
+<figcaption>図3 ほかのタスクからの依頼も、自分のタイマも、同じ列に並ぶ</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="msg"><span class="no">3</span>メッセージの形</h2>
+
+<p>タスク間でやり取りするメッセージは、すべて同じ <b>12 バイトの決まった形</b>です。型の名前は <code>erf_msg_t</code> です。</p>
+
+<figure>
+<svg viewBox="0 0 720 220" role="img" aria-label="メッセージ12バイトの内訳">
+  <text x="62" y="32" class="mid s m">0</text><text x="146" y="32" class="mid s m">1</text><text x="230" y="32" class="mid s m">2</text><text x="314" y="32" class="mid s m">3</text><text x="442" y="32" class="mid s m">4 〜 7</text><text x="614" y="32" class="mid s m">8 〜 11</text>
+  <rect x="20" y="42" width="84" height="64" rx="6" class="b1"/><text x="62" y="70" class="mid mono">cmd</text><text x="62" y="92" class="mid s m">1 byte</text>
+  <rect x="104" y="42" width="84" height="64" rx="6" class="b4"/><text x="146" y="70" class="mid mono">reply_cmd</text><text x="146" y="92" class="mid s m">1 byte</text>
+  <rect x="188" y="42" width="84" height="64" rx="6" class="b5"/><text x="230" y="70" class="mid mono">src</text><text x="230" y="92" class="mid s m">1 byte</text>
+  <rect x="272" y="42" width="84" height="64" rx="6" class="b3"/><text x="314" y="70" class="mid mono">type</text><text x="314" y="92" class="mid s m">1 byte</text>
+  <rect x="356" y="42" width="172" height="64" rx="6" class="b3"/><text x="442" y="70" class="mid mono">length</text><text x="442" y="92" class="mid s m">4 byte</text>
+  <rect x="528" y="42" width="172" height="64" rx="6" class="b2"/><text x="614" y="70" class="mid mono">value</text><text x="614" y="92" class="mid s m">4 byte</text>
+
+  <path d="M62 108V130" class="ln2"/><text x="62" y="148" class="mid s">何をして</text><text x="62" y="166" class="mid s">ほしいか</text>
+  <path d="M146 108V130" class="ln2"/><text x="146" y="148" class="mid s">返事に使う</text><text x="146" y="166" class="mid s">コマンド</text>
+  <path d="M230 108V130" class="ln2"/><text x="230" y="148" class="mid s">送り主の</text><text x="230" y="166" class="mid s">タスク ID</text>
+  <path d="M314 108V130" class="ln2"/><text x="314" y="148" class="mid s">value の</text><text x="314" y="166" class="mid s">種類</text>
+  <path d="M442 108V130" class="ln2"/><text x="442" y="148" class="mid s">データの有効な長さ</text><text x="442" y="166" class="mid s">[byte]</text>
+  <path d="M614 108V130" class="ln2"/><text x="614" y="148" class="mid s">4 byte までのデータ、</text><text x="614" y="166" class="mid s">またはデータの場所</text>
+  <text x="360" y="204" class="mid s m">cmd は「あて先のタスクが決めたコマンド番号」。0 は無効で、送ることも受けることもできない</text>
+</svg>
+<figcaption>図4 メッセージ（erf_msg_t）の 12 バイト</figcaption>
+</figure>
+
+<div class="tbl"><table>
+<tr><th>項目</th><th>中身</th><th>覚え方</th></tr>
+<tr><td><code>cmd</code></td><td>コマンド番号（1〜255）。あて先のタスクごとに決める</td><td>「何をしてほしいか」</td></tr>
+<tr><td><code>reply_cmd</code></td><td>返事を送るときに使ってほしいコマンド番号。0 なら返事不要</td><td>「返事はこの番号で」</td></tr>
+<tr><td><code>src</code></td><td>送り主のタスク ID。フレームワークが自動で入れる</td><td>「誰から来たか」</td></tr>
+<tr><td><code>type</code></td><td>データの種類（下の表）</td><td>「value の読み方」</td></tr>
+<tr><td><code>length</code></td><td>データの有効な長さ（バイト数）。<code>value</code> の入れ物は常に 4 バイトで、そのうち何バイトが意味のあるデータかを表す（0〜4）。ポインタで送るときは、その先にあるデータのバイト数</td><td>「どこまでが有効か」</td></tr>
+<tr><td><code>value</code></td><td>4 バイト固定の入れ物。データそのもの（使わない部分は 0）、またはデータの場所が入る</td><td>「中身」</td></tr>
+</table></div>
+
+<h3>データの種類（type）</h3>
+
+<div class="tbl"><table>
+<tr><th>type</th><th>value の読み方</th><th>使いどころ</th></tr>
+<tr><td><code>ERF_MSG_TYPE_NONE</code></td><td>データなし</td><td>「点灯して」のように、コマンドだけで足りるとき</td></tr>
+<tr><td><code>ERF_MSG_TYPE_U8</code></td><td><code>value.u8[0]</code>〜<code>[3]</code>（1 バイト × 最大 4 個）</td><td>小さな数をいくつか送る</td></tr>
+<tr><td><code>ERF_MSG_TYPE_U16</code></td><td><code>value.u16[0]</code>〜<code>[1]</code>（2 バイト × 最大 2 個）</td><td>中くらいの数を送る</td></tr>
+<tr><td><code>ERF_MSG_TYPE_U32</code></td><td><code>value.u32</code>（4 バイト × 1 個）</td><td>大きな数を1つ送る</td></tr>
+<tr><td><code>ERF_MSG_TYPE_PTR</code></td><td><code>value.p</code>（データの場所）</td><td>4 バイトに入らないデータ（<a href="#ptr">次章</a>）</td></tr>
+</table></div>
+
+<h3>送り方</h3>
+
+<pre><code><span class="cm">// データなし : LED タスクへ「点灯して」</span>
+erf_msg_send(TASK_ID_LED, LED_CMD_ON, ERF_MSG_TYPE_NONE, NULL, 0);
+
+<span class="cm">// 4 バイトの数を1つ送る(書き方の例。サンプルにこのコマンドはない)</span>
+uint32_t brightness = 80;
+erf_msg_send(TASK_ID_LED, LED_CMD_SET_BRIGHTNESS,
+             ERF_MSG_TYPE_U32, &amp;brightness, sizeof(brightness));</code></pre>
+
+<h3>受け取り方</h3>
+
+<p>受け取る側は、データを使う前に「種類と長さが想定どおりか」を <code>erf_msg_check()</code> で確かめます。違っていれば <code>false</code> が返り、警告のログが出ます。</p>
+
+<pre><code><span class="cm">// 受け取る側 : 処理関数の中(4 バイトの数を1つ受け取る)</span>
+if (!erf_msg_check(msg, ERF_MSG_TYPE_U32, sizeof(uint32_t)))
+{
+    return;                                   <span class="cm">// 想定と違うデータは使わない</span>
+}
+uint32_t brightness = msg-&gt;value.u32;</code></pre>
+
+<p>ポインタで届くデータは、確かめ方が少し違います（<a href="#ptr">次章</a>）。</p>
+
+<p>あて先は<b>タスク ID</b> で指定します。ID はアプリ全体で1つの一覧（<code>app_tasks.h</code>）にまとめます。</p>
+
+<div class="note"><b>送信は「待たない」</b>
+送信は、あて先のキューへ入れたらすぐ戻ります。相手が処理し終わるのを待ちません。
+キューが満杯なら入れずに <code>ERF_ERR_QUEUE_FULL</code> を返します。どうするかはアプリが決めます（あきらめる、あとで送り直す、など）。</div>
+
+<!-- ============================================================ -->
+<h2 id="ptr"><span class="no">4</span>大きなデータの送り方</h2>
+
+<p>文字列や構造体のように 4 バイトに入らないデータは、メモリを確保してそこへ書き、メッセージには<b>その場所だけ</b>を入れて送ります。</p>
+
+<p>このとき大事なのが「そのメモリを誰が返すのか」です。フレームワークでは次のように決めています。</p>
+
+<div class="point"><b>決まり：送ったら、もう自分のものではない</b>
+メモリの持ち主は、送った瞬間に受け取る側へ移ります。後片付けはフレームワークが行います。</div>
+
+<figure>
+<svg viewBox="0 0 720 280" role="img" aria-label="ポインタ渡しの流れ">
+  <!-- step boxes -->
+  <rect x="16" y="50" width="160" height="150" rx="10" class="b1"/>
+  <circle cx="40" cy="74" r="13" class="f1"/><text x="40" y="79" class="mid w">1</text>
+  <text x="62" y="79" class="l">確保する</text>
+  <text x="96" y="110" class="mid mono">erf_msg_alloc_data()</text>
+  <rect x="56" y="126" width="80" height="34" rx="5" class="b2"/><text x="96" y="148" class="mid s">データ</text>
+  <text x="96" y="184" class="mid s m">送る側が中身を書く</text>
+
+  <rect x="192" y="50" width="160" height="150" rx="10" class="b1"/>
+  <circle cx="216" cy="74" r="13" class="f1"/><text x="216" y="79" class="mid w">2</text>
+  <text x="238" y="79" class="l">送る</text>
+  <text x="272" y="110" class="mid mono">erf_msg_send_ptr()</text>
+  <rect x="232" y="126" width="80" height="34" rx="5" class="b5"/><text x="272" y="148" class="mid s m">さわらない</text>
+  <text x="272" y="184" class="mid s m">送ったらもう使わない</text>
+
+  <rect x="368" y="50" width="160" height="150" rx="10" class="b2"/>
+  <circle cx="392" cy="74" r="13" class="f2"/><text x="392" y="79" class="mid w">3</text>
+  <text x="414" y="79" class="l">受け取って使う</text>
+  <text x="448" y="110" class="mid mono">erf_msg_get_data()</text>
+  <rect x="408" y="126" width="80" height="34" rx="5" class="b2"/><text x="448" y="148" class="mid s">データ</text>
+  <text x="448" y="184" class="mid s m">処理関数の中で読む</text>
+
+  <rect x="544" y="50" width="160" height="150" rx="10" class="b4"/>
+  <circle cx="568" cy="74" r="13" class="f4"/><text x="568" y="79" class="mid w">4</text>
+  <text x="590" y="79" class="l">自動で返す</text>
+  <text x="624" y="110" class="mid s">フレームワークが解放</text>
+  <rect x="584" y="126" width="80" height="34" rx="5" class="bx dash"/><text x="624" y="148" class="mid s m">解放済み</text>
+  <text x="624" y="184" class="mid s m">処理関数から戻ったあと</text>
+
+  <path d="M178 125H190" class="ar"/><path d="M354 125H366" class="ar"/><path d="M530 125H542" class="ar"/>
+  <text x="184" y="30" class="mid t1">送る側のタスク</text>
+  <path d="M16 38H352" class="ln"/>
+  <text x="448" y="30" class="mid t2">受け取る側のタスク</text>
+  <path d="M368 38H528" class="ln"/>
+  <text x="624" y="30" class="mid t4">フレームワーク</text>
+  <path d="M544 38H704" class="ln"/>
+  <text x="360" y="234" class="mid s m">送信に失敗したとき（キュー満杯など）も、フレームワークがその場で解放する。</text>
+  <text x="360" y="254" class="mid s m">だから送る側は、成功でも失敗でも「送ったあとは何もしない」でよい</text>
+</svg>
+<figcaption>図5 ポインタ渡しの流れ。返す作業はフレームワークに任せる</figcaption>
+</figure>
+
+<pre><code><span class="cm">// 送る側 : ログタスクへ文字列を送る</span>
+log_text_t *data = erf_msg_alloc_data(log_text_t);       <span class="cm">// 1. 確保(中身は 0 で埋まっている)</span>
+if (data == NULL)
+{
+    return;                                              <span class="cm">// 確保できなかった</span>
+}
+snprintf(data-&gt;text, sizeof(data-&gt;text), "hello");
+erf_msg_send_ptr(TASK_ID_LOG, LOG_CMD_TEXT, data, sizeof(log_text_t));   <span class="cm">// 2. 送る</span>
+<span class="cm">// ここから先、data は使わない(free もしない)</span></code></pre>
+
+<pre><code><span class="cm">// 受け取る側 : 処理関数の中</span>
+log_text_t *data = erf_msg_get_data(msg, log_text_t);   <span class="cm">// 3. 確かめて取り出す</span>
+if (data == NULL)
+{
+    return;                                   <span class="cm">// 想定と違うデータは使わない</span>
+}
+printf("%s\n", data-&gt;text);
+<span class="cm">// 4. 戻ったあと、フレームワークが解放する(free は書かない)</span></code></pre>
+
+<p><code>erf_msg_alloc_data(型名)</code> は、その型の大きさのメモリを確保します。
+<code>erf_msg_get_data(msg, 型名)</code> は、届いたデータがポインタ渡しで、大きさがその型と同じときだけ、データの場所を返します。
+違っていれば <code>NULL</code> を返し、警告のログを出します。どちらも型名を1回書くだけなので、「確かめた大きさ」と「読み出す型」が食い違う間違いが起きません。</p>
+
+<div class="point"><b>決まり：1つのコマンドで送るデータの形は1つ</b>
+コマンドごとに、送るデータの種類と型を1つに決めます。データが違うなら、コマンドを分けます。
+確かめる関数が見分けているのは種類と大きさだけなので、同じ大きさの別の型が届いても区別できません。この決まりを守っていれば、その心配はいりません。</div>
+
+<h3>受け取ったデータを取っておきたいとき</h3>
+
+<p>処理関数から戻るとデータは解放されます。あとでも使いたいときは、次のどちらかにします。</p>
+
+<div class="tbl"><table>
+<tr><th>方法</th><th>やり方</th><th>向いている場面</th></tr>
+<tr><td><b>コピーする</b>（基本）</td><td>必要な部分を自分のタスクの変数へ写す</td><td>ほとんどの場合。まずはこちら</td></tr>
+<tr><td><b>引き取る</b></td><td><code>erf_msg_take(msg)</code> で持ち主を自分に移す。使い終わったら自分で <code>erf_msg_data_free()</code> を呼ぶ</td><td>データが大きくてコピーしたくない、そのまま別のタスクへ転送したい</td></tr>
+</table></div>
+
+<div class="warn"><b>注意：ポインタ渡しでやってはいけないこと</b>
+<code>erf_msg_alloc()</code> 以外で用意したメモリ（関数の中の変数、<code>static</code> 変数、自分で <code>malloc</code> したもの）を送ってはいけません。
+フレームワークが解放しようとして壊れます。</div>
+
+<!-- ============================================================ -->
+<h2 id="task"><span class="no">5</span>タスクの動き方</h2>
+
+<p>フレームワークのタスクは、どれも同じ流れで動きます。この繰り返しはフレームワークが実行するので、あなたが書くのは図の青い部分だけです。</p>
+
+<figure>
+<svg viewBox="0 0 720 420" role="img" aria-label="タスクの動作の流れ">
+  <rect x="250" y="14" width="220" height="44" rx="22" class="b5"/><text x="360" y="41" class="mid">タスク起動（状態：INIT）</text>
+  <rect x="250" y="80" width="220" height="50" rx="8" class="b1"/><text x="360" y="102" class="mid l">on_init()</text><text x="360" y="121" class="mid s m">初期化。最初の状態を返す</text>
+  <rect x="250" y="156" width="220" height="50" rx="8" class="b4"/><text x="360" y="178" class="mid">メッセージを待つ</text><text x="360" y="197" class="mid s m">届くまで眠る（CPU を使わない）</text>
+  <path d="M360 232L470 262L360 292L250 262Z" class="b4"/><text x="360" y="259" class="mid s">受け付ける</text><text x="360" y="275" class="mid s">コマンドか？</text>
+  <rect x="80" y="316" width="220" height="50" rx="8" class="b1"/><text x="190" y="338" class="mid l">処理関数</text><text x="190" y="357" class="mid s m">あなたが書く部分</text>
+  <rect x="420" y="316" width="220" height="50" rx="8" class="b5"/><text x="530" y="338" class="mid">捨てる</text><text x="530" y="357" class="mid s m">破棄数を 1 増やす</text>
+  <rect x="250" y="386" width="220" height="30" rx="8" class="b4"/><text x="360" y="406" class="mid s">後片付け（ポインタのデータを解放）</text>
+
+  <path d="M360 58V78" class="ar"/><path d="M360 130V154" class="ar"/><path d="M360 206V230" class="ar"/>
+  <path d="M250 262H190V314" class="ar"/><text x="200" y="254" class="s t2">はい</text>
+  <path d="M470 262H530V314" class="ar"/><text x="486" y="254" class="s m">いいえ</text>
+  <path d="M190 366V400H248" class="ar"/><path d="M530 366V400H472" class="ar"/>
+  <path d="M470 401H680V181H472" class="ar"/><text x="672" y="172" class="end s m">次のメッセージへ</text>
+
+  <rect x="20" y="20" width="14" height="14" rx="3" class="b1"/><text x="42" y="32" class="s">あなたが書く</text>
+  <rect x="20" y="42" width="14" height="14" rx="3" class="b4"/><text x="42" y="54" class="s">フレームワークが行う</text>
+</svg>
+<figcaption>図6 タスクの動きの流れ</figcaption>
+</figure>
+
+<h3>処理関数の選び方は2通り</h3>
+
+<div class="tbl"><table>
+<tr><th>方式</th><th>向いているタスク</th><th>書くもの</th></tr>
+<tr><td><b>状態遷移テーブル</b>（おすすめ）</td><td>「いまの状態によって、受け付けるコマンドが変わる」タスク。例：LED、通信、機器の制御</td><td>状態 × コマンドの表と、欄ごとの処理関数（<a href="#state">次章</a>）</td></tr>
+<tr><td><b>on_message</b></td><td>状態を持たない簡単なタスク。いつ来ても同じように処理する。例：ログ出力、ボタンの読み取り</td><td>関数1つ。中で <code>switch (msg-&gt;cmd)</code> で分ける</td></tr>
+</table></div>
+
+<div class="point"><b>どちらの方式で書くかは、タスクごとに自由に選べます</b>
+状態（ステータス）の管理は必須ではありません。
+<ul>
+<li><b>おすすめは状態遷移テーブルです。</b>「いま受け付けてよいコマンドか」が表にまとまり、合わないコマンドは自動で捨てられます。処理関数の中に「いまの状態なら…」という場合分けを書かずに済みます。</li>
+<li><b>簡単なタスクは、状態を持たないことも多くあります。</b>その場合は <code>on_message</code> 方式で書けば十分で、状態遷移テーブルも状態の一覧も用意しなくてかまいません。サンプルでも、3 つのタスクのうちボタンとログの 2 つは <code>on_message</code> 方式です。</li>
+<li>メッセージの送受信、ポインタ渡し、タイマ、返事といった機能は、どちらの方式でも同じように使えます。</li>
+</ul></div>
+
+<p>このほか、Wi-Fi などライブラリの都合で独自のループが必要なタスクのために、ループを自分で書く方式（<code>entry</code>）もあります。
+その場合も、キューはフレームワークが用意し、<code>erf_msg_receive()</code> で受け取ります。</p>
+
+<!-- ============================================================ -->
+<h2 id="state"><span class="no">6</span>状態遷移テーブル</h2>
+
+<p>多くのタスクは「いま何をしているか」（<b>状態</b>、ステータス）を持ち、状態によってコマンドの受け付け方が変わります。
+サンプルの LED タスクで見てみましょう。（状態を持たないタスクでは、この章の仕組みは使いません。<a href="#task">5章</a>の <code>on_message</code> 方式で書きます。）</p>
+
+<figure>
+<svg viewBox="0 0 720 336" role="img" aria-label="LEDタスクの状態遷移図">
+  <rect x="290" y="14" width="140" height="40" rx="20" class="b5"/><text x="360" y="39" class="mid">INIT（初期化中）</text>
+  <rect x="60" y="130" width="170" height="64" rx="32" class="b1"/><text x="145" y="158" class="mid l">STANDBY</text><text x="145" y="178" class="mid s m">待機（消灯中）</text>
+  <rect x="490" y="130" width="170" height="64" rx="32" class="b2"/><text x="575" y="158" class="mid l">ON</text><text x="575" y="178" class="mid s m">点灯中</text>
+  <rect x="275" y="226" width="170" height="64" rx="32" class="b3"/><text x="360" y="254" class="mid l">BLINK</text><text x="360" y="274" class="mid s m">点滅中</text>
+
+  <path d="M300 54L180 128" class="ar"/><text x="200" y="84" class="mid s m">初期化が終わる</text>
+  <path d="M232 148H488" class="ar"/><text x="360" y="140" class="mid s">点灯</text>
+  <path d="M488 176H232" class="ar"/><text x="360" y="194" class="mid s">消灯</text>
+  <path d="M160 196L282 240" class="ar"/><text x="190" y="232" class="mid s">点滅</text>
+  <path d="M300 226L210 196" class="ar"/><text x="282" y="210" class="mid s">消灯</text>
+  <path d="M560 196L440 240" class="ar"/><text x="530" y="232" class="mid s">点滅</text>
+  <path d="M420 226L520 196" class="ar"/><text x="440" y="210" class="mid s">点灯</text>
+  <path d="M335 290C310 326 410 326 386 292" class="ar3"/><text x="410" y="322" class="s t3">タイマ満了 → 反転（状態はそのまま）</text>
+</svg>
+<figcaption>図7 LED タスクの状態と、状態を変えるコマンド</figcaption>
+</figure>
+
+<p>これをプログラムにするのが<b>状態遷移テーブル</b>です。縦に状態、横にコマンドを並べた表で、欄には「そのとき呼ぶ処理関数」を書きます。</p>
+
+<div class="tbl"><table>
+<tr><th>状態 ＼ コマンド</th><th>（0：無効）</th><th>点灯 <code>ON</code></th><th>消灯 <code>OFF</code></th><th>点滅 <code>BLINK</code></th><th>タイマ満了 <code>BLINK_TICK</code></th></tr>
+<tr><th>（0：無効）</th><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ng">捨てる</td></tr>
+<tr><th>INIT</th><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ng">捨てる</td></tr>
+<tr><th>STANDBY（消灯中）</th><td class="ng">捨てる</td><td class="ok">turn_on</td><td class="ng">捨てる</td><td class="ok">start_blink</td><td class="ng">捨てる</td></tr>
+<tr><th>ON（点灯中）</th><td class="ng">捨てる</td><td class="ng">捨てる</td><td class="ok">turn_off</td><td class="ok">start_blink</td><td class="ng">捨てる</td></tr>
+<tr><th>BLINK（点滅中）</th><td class="ng">捨てる</td><td class="ok">turn_on</td><td class="ok">turn_off</td><td class="ng">捨てる</td><td class="ok">toggle_blink</td></tr>
+</table></div>
+
+<p>たとえば「点灯中（ON）」に「点灯」が届いても、欄が空なので何もせず捨てられます。すでに点灯しているので、やり直す必要がないからです。</p>
+
+<p>プログラムでは、この表をそのまま二次元配列で書きます。空の欄は <code>NULL</code> です。</p>
+
+<pre><code>static const erf_state_handler_t led_state_table[LED_STATE_NUM][LED_CMD_NUM] =
+{
+    <span class="cm">/*                         NONE  ON       OFF       BLINK        BLINK_TICK   */</span>
+    [LED_STATE_INVALID] = {    NULL, NULL,    NULL,     NULL,        NULL         },
+    [LED_STATE_INIT]    = {    NULL, NULL,    NULL,     NULL,        NULL         },
+    [LED_STATE_STANDBY] = {    NULL, turn_on, NULL,     start_blink, NULL         },
+    [LED_STATE_ON]      = {    NULL, NULL,    turn_off, start_blink, NULL         },
+    [LED_STATE_BLINK]   = {    NULL, turn_on, turn_off, NULL,        toggle_blink },
+};</code></pre>
+
+<h3>処理関数の書き方</h3>
+
+<p>処理関数は、仕事をして、<b>次の状態を返します</b>。状態を変えないときは <code>ERF_STATE_KEEP</code> を返します。</p>
+
+<pre><code><span class="cm">// 点灯する。終わったら「点灯中」になる</span>
+static erf_state_t turn_on(erf_msg_t *msg)
+{
+    erf_timer_stop(blink_timer);
+    set_level(1);
+    return LED_STATE_ON;        <span class="cm">// 次の状態</span>
+}
+
+<span class="cm">// 点滅の反転。状態は変えない</span>
+static erf_state_t toggle_blink(erf_msg_t *msg)
+{
+    if (erf_timer_is_current(blink_timer, msg))   <span class="cm">// いま動いているタイマの「時間です」だけ受け付ける(7章)</span>
+    {
+        set_level(!current_level);
+    }
+    return ERF_STATE_KEEP;      <span class="cm">// そのまま</span>
+}</code></pre>
+
+<div class="note"><b>決まりごと</b>
+<ul>
+<li><b>0 番は無効</b>です。状態 0 とコマンド 0 は使いません。変数の初期化を忘れて 0 のままになったときに、誤って動かないようにするためです。</li>
+<li>状態は <code>INIT</code>（1）から始まり、<code>on_init()</code> が返した状態（ふつうは <code>STANDBY</code>＝2）へ移ります。タスク独自の状態は <code>ERF_STATE_USER</code>（3）から付けます。</li>
+<li><b>処理関数の名前は、動作を表す言葉</b>にします（<code>turn_on</code> など）。<code>proc_12</code> のような番号にすると、仕様書を見ないと読めなくなります。</li>
+<li>状態の一覧（enum）は、タスクの<b>ヘッダファイル</b>に書きます。ほかのタスクが <code>erf_task_get_state()</code> で状態を見るときに使えます。</li>
+</ul></div>
+
+<!-- ============================================================ -->
+<h2 id="timer"><span class="no">7</span>タイマ</h2>
+
+<p>「0.25 秒ごとに」「3 秒たったら」のような時間の仕事には、フレームワークのタイマを使います。
+時間が来ると、<b>指定したコマンドが自分のタスクのキューへ届きます</b>。ふつうのメッセージと同じように処理できます。</p>
+
+<figure>
+<svg viewBox="0 0 720 170" role="img" aria-label="自タスク宛タイマ">
+  <circle cx="80" cy="80" r="46" class="b3"/>
+  <path d="M80 80V50M80 80L102 92" class="ln2"/><circle cx="80" cy="80" r="3" class="f3"/>
+  <text x="80" y="148" class="mid s">タイマ（250 ms ごと）</text>
+  <rect x="210" y="52" width="250" height="56" rx="8" class="bx"/>
+  <rect x="220" y="60" width="110" height="40" rx="5" class="b3"/><text x="275" y="85" class="mid mono">BLINK_TICK</text>
+  <rect x="338" y="60" width="110" height="40" rx="5" class="b2"/><text x="393" y="85" class="mid mono">OFF</text>
+  <text x="335" y="130" class="mid s m">LED タスクのキュー</text>
+  <rect x="540" y="46" width="160" height="68" rx="10" class="b1"/><text x="620" y="74" class="mid l">LED タスク</text><text x="620" y="96" class="mid s m">toggle_blink() を実行</text>
+  <path d="M128 80H208" class="ar3"/><path d="M462 80H538" class="ar1"/>
+  <text x="168" y="68" class="mid s t3">時間です</text>
+</svg>
+<figcaption>図8 タイマは、時間が来たことをメッセージで知らせる</figcaption>
+</figure>
+
+<pre><code>static erf_timer_t blink_timer = NULL;
+
+<span class="cm">// 初期化で作る(作っただけでは動かない)</span>
+blink_timer = erf_timer_create(TASK_ID_LED,          <span class="cm">// 届け先(自分)</span>
+                               LED_CMD_BLINK_TICK,   <span class="cm">// 時間が来たら届くコマンド</span>
+                               250,                  <span class="cm">// 時間 [ms]</span>
+                               true);                <span class="cm">// true:繰り返す / false:1回だけ</span>
+
+erf_timer_start(blink_timer);   <span class="cm">// 動かし始める(動作中に呼ぶと、そこから計り直す)</span>
+erf_timer_stop(blink_timer);    <span class="cm">// 止める</span></code></pre>
+
+<h3>古い「時間です」に注意</h3>
+
+<p>「時間です」は、送られた時点でキューに並びます。そのため、タイマを止めたり動かし直したりしたあとに、<b>それより前の「時間です」が遅れて届く</b>ことがあります。
+これを新しいものと取り違えると、「頼んだばかりなのに、もう時間切れ」といった間違いが起きます。</p>
+
+<p>対策は、処理関数の先頭で <code>erf_timer_is_current()</code> を確かめることです。いま動いているタイマからの「時間です」のときだけ true が返ります。</p>
+
+<pre><code>static erf_state_t on_reply_timeout(erf_msg_t *msg)
+{
+    if (!erf_timer_is_current(timeout_timer, msg))
+    {
+        return ERF_STATE_KEEP;      <span class="cm">// 古い「時間です」なので何もしない</span>
+    }
+    <span class="cm">// ここから時間切れの処理</span>
+    return MY_STATE_STANDBY;
+}</code></pre>
+
+<div class="note"><b>覚えておくこと</b>
+<ul>
+<li>ほかのタスクが間違って同じコマンドを送ってきたときも false になります。「自分のタイマからの知らせだけを受け付ける」確認としても使えます。</li>
+<li>止めたあとの状態でそのコマンドの欄を空にしておけば、状態遷移テーブルが自動で捨ててくれます。それでも、同じ状態のままタイマを動かし直すことがあるなら、上の確認が必要です。</li>
+<li>1回だけのタイマは、時間が来たときにキューが満杯でも失われません。フレームワークが 10 ms おきに送り直します。繰り返しのタイマは、その回だけ飛ばして次の回に送ります。</li>
+<li>送り直しで遅れて届いたかどうかは、処理関数の中で <code>erf_timer_get_retry_count()</code> を呼ぶとわかります。0 なら遅れなし、1 以上ならキューが詰まっていて遅れました（1回だけのタイマなら、およそ「回数 × 10 ms」の遅れ）。</li>
+<li>タイマは、タスクの初期化（<code>on_init</code>）で作ります。作ったタイマは消せません。指定できる時間は 1 ms 以上です。</li>
+<li>複数の待ちを同時に計るときは、待ちの数だけタイマを作り、<b>タイマごとに別のコマンド</b>を割り当てます。どの待ちの「時間です」かは、届いたコマンドでわかります。
+同じコマンドを複数のタイマで共用することもできますが、その場合は「どのタイマからか」を見分けられません。</li>
+</ul></div>
+
+<!-- ============================================================ -->
+<h2 id="reply"><span class="no">8</span>返事をもらう</h2>
+
+<p>送信は相手の処理を待たないので、結果が知りたいときは<b>相手から返事のメッセージを送ってもらいます</b>。
+頼む側は「返事はこのコマンドで送ってください」と書き添えて送ります。</p>
+
+<figure>
+<svg viewBox="0 0 720 300" role="img" aria-label="要求と応答のやり取り">
+  <rect x="100" y="16" width="160" height="40" rx="8" class="b1"/><text x="180" y="41" class="mid l">ボタンタスク</text>
+  <rect x="460" y="16" width="160" height="40" rx="8" class="b1"/><text x="540" y="41" class="mid l">ログタスク</text>
+  <path d="M180 56V284M540 56V284" class="ln dash"/>
+
+  <path d="M184 100H536" class="ar1"/>
+  <rect x="205" y="70" width="310" height="24" rx="4" class="b2"/><text x="360" y="87" class="mid s">LOG_CMD_TEXT ＋「返事は LOG_DONE で」</text>
+  <rect x="172" y="108" width="16" height="30" class="f1"/>
+  <text x="164" y="120" class="end s m">待たずに</text><text x="164" y="138" class="end s m">次の仕事へ</text>
+
+  <rect x="532" y="150" width="16" height="48" class="f1"/>
+  <text x="556" y="170" class="s">文字列を出力</text><text x="556" y="188" class="s m">src から送り主がわかる</text>
+
+  <path d="M536 230H184" class="ar1"/>
+  <rect x="225" y="202" width="270" height="24" rx="4" class="b4"/><text x="360" y="219" class="mid s">BUTTON_CMD_LOG_DONE ＋ 行番号</text>
+  <rect x="172" y="238" width="16" height="30" class="f1"/>
+  <text x="164" y="250" class="end s m">返事をコマンド</text><text x="164" y="268" class="end s m">として処理</text>
+</svg>
+<figcaption>図9 返事も1つのメッセージ。頼んだ側は、待たずにほかの仕事を続ける</figcaption>
+</figure>
+
+<pre><code><span class="cm">// 頼む側 : 最後の引数が「返事に使うコマンド」</span>
+<span class="cm">// (サンプルでは、この送信を log_task_printf() という送信用の関数にまとめてある)</span>
+erf_msg_request_ptr(TASK_ID_LOG, LOG_CMD_TEXT, data, sizeof(log_text_t), BUTTON_CMD_LOG_DONE);
+
+<span class="cm">// 答える側(ログタスク) : 受け取ったメッセージを渡すと、送り主へ返事が届く</span>
+if (msg-&gt;reply_cmd != ERF_CMD_NONE)
+{
+    erf_msg_reply(msg, ERF_MSG_TYPE_U32, &amp;line_count, sizeof(line_count));
+}
+
+<span class="cm">// 頼んだ側(ボタンタスク) : 返事はふつうのコマンドとして届く</span>
+case BUTTON_CMD_LOG_DONE:
+    <span class="cm">// 送り主と、データの種類・長さを確かめてから使う</span>
+    if (msg-&gt;src != TASK_ID_LOG || !erf_msg_check(msg, ERF_MSG_TYPE_U32, sizeof(uint32_t)))
+    {
+        return;
+    }
+    ESP_LOGI(logtag, "log line %lu written", (unsigned long)msg-&gt;value.u32);
+    break;</code></pre>
+
+<p>答える側は、誰が頼んできたかを知らなくても返事を送れます。ログのように<b>いろいろなタスクから使われるタスク</b>に向いた方法です。</p>
+
+<div class="warn"><b>注意：返事を「待って止まる」書き方はしない</b>
+返事が来るまでその場で待つと、その間に届いたほかのメッセージが処理できず、順番も乱れます。
+返事はいつ来てもよいように、コマンドの1つとして受け取ります。</div>
+
+<div class="note"><b>返事が来ないこともある</b>
+相手の状態に合わずに頼みが捨てられたとき、返事は自動では返りません。
+返事が必ず必要なら、頼むと同時に1回だけのタイマを動かし、「時間内に返事が来なかった」ことも扱えるようにします（古い「時間です」の確認を忘れずに。<a href="#timer">7章</a>）。
+なお、返事を受け取れるのはフレームワークのタスクだけです。<code>app_main</code> から返事つきで頼むと、送らずにエラーが返ります。</div>
+
+<!-- ============================================================ -->
+<h2 id="howto"><span class="no">9</span>使い方：タスクを1つ作る</h2>
+
+<p>新しいタスクを作る手順です。例として、数を受け取って合計を数える「カウンタタスク」を作ります。</p>
+
+<ol class="steps">
+
+<li><b>プロジェクトにフレームワークを加える</b>
+<p>プロジェクトのいちばん上の <code>CMakeLists.txt</code> に1行足します（最初の1回だけ）。</p>
+<pre><code>cmake_minimum_required(VERSION 3.16.0)
+list(APPEND EXTRA_COMPONENT_DIRS &lt;フレームワークの場所&gt;/framework)   <span class="cm"># この行を足す</span>
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(my_project)</code></pre>
+<p><code>sdkconfig.defaults</code> も、サンプルのもの（<code>examples/minimal/sdkconfig.defaults</code>）を写してください。
+tick を 1000 Hz にする、タイマサービスタスクの優先度を上げる、といったフレームワークが前提にしている設定が入っています。</p>
+</li>
+
+<li><b>タスク ID を決める</b>
+<p>アプリ全体のタスク ID の一覧（<code>app_tasks.h</code>）に1行足します。</p>
+<pre><code>typedef enum
+{
+    TASK_ID_LED = 0,
+    TASK_ID_BUTTON,
+    TASK_ID_LOG,
+    TASK_ID_COUNTER,     <span class="cm">// 足す</span>
+    TASK_ID_NUM
+} app_task_id_t;</code></pre>
+</li>
+
+<li><b>ヘッダファイルを書く（ほかのタスクへの「窓口」）</b>
+<p>コマンドの一覧、タスク定義の宣言、送信用の関数を書きます。ほかのタスクはこのヘッダだけを見ます。</p>
+<pre><code><span class="cm">// counter_task.h</span>
+#include "erf.h"
+
+typedef enum
+{
+    COUNTER_CMD_NONE = ERF_CMD_NONE,   <span class="cm">// 0 は無効</span>
+    COUNTER_CMD_ADD,                   <span class="cm">// 足す。データ : U32 x 1 (足す数)</span>
+    COUNTER_CMD_CLEAR,                 <span class="cm">// 0 に戻す。データ : なし</span>
+} counter_cmd_t;
+
+extern const erf_task_def_t counter_task_def;
+
+erf_err_t counter_task_add(uint32_t value);   <span class="cm">// 送信用の関数(中身は送信だけ)</span>
+erf_err_t counter_task_clear(void);</code></pre>
+</li>
+
+<li><b>ソースファイルを書く</b>
+<p>タスク定義、初期化、処理関数、送信用の関数を書きます。ここでは状態を持たない <code>on_message</code> 方式にします。</p>
+<pre><code><span class="cm">// counter_task.c</span>
+#include "erf.h"
+#include "app_tasks.h"
+#include "counter_task.h"
+
+static erf_state_t on_init(void);
+static void on_message(erf_msg_t *msg);
+
+static uint32_t total = 0;      <span class="cm">// このタスクだけが読み書きする</span>
+
+<span class="cm">// タスク定義</span>
+const erf_task_def_t counter_task_def =
+{
+    .id = TASK_ID_COUNTER,
+    .name = "counter_task",
+    .stack = 3072,              <span class="cm">// スタックサイズ [byte]</span>
+    .priority = 4,              <span class="cm">// 優先度(20 未満にする)</span>
+    .core = 1,                  <span class="cm">// 動かすコア</span>
+    .queue_len = 10,            <span class="cm">// ためておけるメッセージの数</span>
+    .on_init = on_init,
+    .on_message = on_message,
+};
+
+<span class="cm">// 初期化 : タスクが動き始めたときに1回だけ呼ばれる</span>
+static erf_state_t on_init(void)
+{
+    total = 0;
+    return ERF_STATE_STANDBY;
+}
+
+<span class="cm">// メッセージが届くたびに呼ばれる</span>
+static void on_message(erf_msg_t *msg)
+{
+    switch (msg-&gt;cmd)
+    {
+        case COUNTER_CMD_ADD:
+            if (!erf_msg_check(msg, ERF_MSG_TYPE_U32, sizeof(uint32_t)))
+            {
+                return;         <span class="cm">// 想定と違うデータは使わない</span>
+            }
+            total += msg-&gt;value.u32;
+            break;
+
+        case COUNTER_CMD_CLEAR:
+            total = 0;
+            break;
+
+        default:
+            break;
+    }
+}
+
+<span class="cm">// 送信用の関数 : 呼んだ側のタスクの上で動く。中身は送信だけにする</span>
+erf_err_t counter_task_add(uint32_t value)
+{
+    return erf_msg_send(TASK_ID_COUNTER, COUNTER_CMD_ADD,
+                        ERF_MSG_TYPE_U32, &amp;value, sizeof(value));
+}
+
+erf_err_t counter_task_clear(void)
+{
+    return erf_msg_send(TASK_ID_COUNTER, COUNTER_CMD_CLEAR, ERF_MSG_TYPE_NONE, NULL, 0);
+}</code></pre>
+<p>状態を持たせたいときは、<code>.on_message = on_message,</code> の代わりに <code>ERF_STATE_TABLE(表の名前),</code> と書きます（<a href="#state">6章</a>）。</p>
+</li>
+
+<li><b>起動の一覧に加える</b>
+<p><code>main.c</code> のタスク一覧に足します。<code>erf_task_start_all()</code> が全部まとめて起動します。</p>
+<pre><code>static const erf_task_def_t *const app_tasks[] =
+{
+    &amp;led_task_def,
+    &amp;button_task_def,
+    &amp;log_task_def,
+    &amp;counter_task_def,      <span class="cm">// 足す</span>
+};
+
+void app_main(void)
+{
+    erf_err_t err = erf_task_start_all(app_tasks, sizeof(app_tasks) / sizeof(app_tasks[0]));
+    if (err != ERF_OK)
+    {
+        <span class="cm">// 起動に失敗した。どうするかはアプリが決める</span>
+    }
+}</code></pre>
+<p>フレームワークは、<b>全タスクのキューを先に作ってから</b>タスクを動かし始めます。
+そのため、先に起動したタスクが、まだ起動していないタスクへ送っても失われません。</p>
+</li>
+
+<li><b>ほかのタスクから使う</b>
+<p>使う側は、ヘッダを読み込んで送信用の関数を呼ぶだけです。</p>
+<pre><code>#include "counter_task.h"
+
+counter_task_add(5);      <span class="cm">// カウンタタスクへ「5 を足して」と送る</span></code></pre>
+</li>
+
+</ol>
+
+<div class="point"><b>送信用の関数（ラッパー）を用意する理由</b>
+使う側が <code>erf_msg_send()</code> を直接書くと、コマンド番号やデータの形を全員が正しく覚えていなければなりません。
+タスクを作った人が送信用の関数を用意すれば、使う側は関数を呼ぶだけで済み、間違いが減ります。
+ただし、この関数は<b>呼んだ側のタスクの上で動く</b>ので、中身は送信だけにします。カウンタタスクの変数にさわってはいけません。</div>
+
+<h3 id="multi">同じ処理を複数のタスクで動かすとき</h3>
+
+<p>「LED が2つあり、それぞれ別のタスクで動かしたい」のように、同じ処理関数から複数のタスクを作ることもできます。
+タスク定義を ID と名前だけ変えて複数用意し、同じ処理関数を指定します。</p>
+
+<pre><code><span class="cm">// app_tasks.h : ID はタスクごとに1つずつ</span>
+TASK_ID_LED1,
+TASK_ID_LED2,
+
+<span class="cm">// led_task.c (書き方の例。サンプルは LED 1つなので、この形にはなっていない)</span>
+<span class="cm">// タスクごとに違うもの(設定と変数)を1つにまとめ、タスクの数だけ並べる</span>
+typedef struct
+{
+    int gpio;       <span class="cm">// 設定 : LED をつないだピン</span>
+    bool lit;       <span class="cm">// 変数 : いま点灯しているか</span>
+} led_unit_t;
+
+static led_unit_t led_unit[2] = { { .gpio = 2 }, { .gpio = 4 } };
+
+<span class="cm">// 「いま動いているタスク」の分を返す</span>
+static led_unit_t *my_unit(void)
+{
+    return (erf_task_self() == TASK_ID_LED1) ? &amp;led_unit[0] : &amp;led_unit[1];
+}
+
+static void on_message(erf_msg_t *msg)
+{
+    led_unit_t *unit = my_unit();
+    switch (msg-&gt;cmd)
+    {
+        case LED_CMD_ON:
+            gpio_set_level(unit-&gt;gpio, 1);
+            unit-&gt;lit = true;
+            break;
+
+        default:
+            break;
+    }
+}
+
+<span class="cm">// タスク定義は2つ。違うのは ID と名前だけで、処理関数は同じ</span>
+const erf_task_def_t led1_task_def =
+{
+    .id = TASK_ID_LED1,
+    .name = "led1_task",
+    <span class="cm">// (スタックや優先度などは省略)</span>
+    .on_message = on_message,
+};
+
+const erf_task_def_t led2_task_def =
+{
+    .id = TASK_ID_LED2,
+    .name = "led2_task",
+    <span class="cm">// (スタックや優先度などは省略)</span>
+    .on_message = on_message,
+};</code></pre>
+
+<p>送る側は、あて先の ID で相手を選びます。コマンドは2つのタスクで共通です。</p>
+
+<pre><code>erf_msg_send(TASK_ID_LED2, LED_CMD_ON, ERF_MSG_TYPE_NONE, NULL, 0);   <span class="cm">// 2つ目の LED を点灯</span></code></pre>
+
+<div class="warn"><b>注意：static 変数は全部のタスクで共有になる</b>
+ファイルの中に <code>static bool lit;</code> のように変数を1つだけ置くと、2つのタスクが同じ変数を読み書きしてしまいます。
+タスクごとに持ちたい変数は、上の例のようにタスクの数だけ並べ、<code>erf_task_self()</code> で自分の分を選びます。
+タイマも同じで、タスクごとに1つずつ作り、タスクごとの場所に入れておきます。</div>
+
+<div class="note"><b>補足：できないこと</b>
+タスクの数は、タスク ID の一覧に書いた分で決まります。動かしている途中で数を増やしたり減らしたりすることはできません。
+また、同じ ID のタスク定義を2つ起動しようとすると、<code>erf_task_start_all()</code> がエラー（<code>ERF_ERR_INVALID_STATE</code>）を返します。</div>
+
+<!-- ============================================================ -->
+<h2 id="sample"><span class="no">10</span>サンプルを動かす</h2>
+
+<p><code>examples/minimal</code> に、3つのタスクでできた最小のサンプルがあります。ボタンを押すと LED の光り方が変わり、ログが出ます。</p>
+
+<p>このサンプルは使い方の手本なので、わかりやすさを優先して小さくしてあります。戻り値を確かめているのは、動作に影響するところ（タイマを作る、LED へ指示を送る）だけです。
+フレームワークの機能をひととおり試して合否を出す検証用のプログラムは、別に <code>examples/selftest</code> と <code>examples/isr_test</code> があります。</p>
+
+<figure>
+<svg viewBox="0 0 720 280" role="img" aria-label="サンプルの構成">
+  <circle cx="70" cy="70" r="30" class="b3"/><text x="70" y="66" class="mid s">タイマ</text><text x="70" y="82" class="mid s">20 ms</text>
+  <rect x="180" y="38" width="170" height="64" rx="10" class="b1"/><text x="265" y="66" class="mid l">ボタンタスク</text><text x="265" y="86" class="mid s m">on_message 方式</text>
+  <rect x="510" y="38" width="170" height="64" rx="10" class="b1"/><text x="595" y="66" class="mid l">LED タスク</text><text x="595" y="86" class="mid s m">状態遷移テーブル方式</text>
+  <circle cx="595" cy="180" r="30" class="b3"/><text x="595" y="176" class="mid s">タイマ</text><text x="595" y="192" class="mid s">250 ms</text>
+  <rect x="180" y="190" width="170" height="64" rx="10" class="b1"/><text x="265" y="218" class="mid l">ログタスク</text><text x="265" y="238" class="mid s m">on_message 方式</text>
+
+  <path d="M102 70H178" class="ar3"/><text x="140" y="58" class="mid s t3">読む時間</text>
+  <path d="M352 70H508" class="ar1"/><text x="430" y="58" class="mid s">点灯 / 点滅 / 消灯</text><text x="430" y="90" class="mid s m">データなし</text>
+  <path d="M595 148V104" class="ar3"/><text x="606" y="132" class="s t3">反転の時間</text>
+  <path d="M240 104V188" class="ar1"/><text x="230" y="140" class="end s">文字列</text><text x="230" y="158" class="end s m">ポインタ渡し＋返事を依頼</text>
+  <path d="M290 188V104" class="ar1 dash"/><text x="300" y="140" class="s">返事</text><text x="300" y="158" class="s m">出力した行番号</text>
+</svg>
+<figcaption>図10 サンプルの3つのタスクとメッセージの流れ</figcaption>
+</figure>
+
+<h3>用意するもの</h3>
+
+<div class="tbl"><table>
+<tr><th>ビルド環境</th><th>ボード</th><th>ボタン</th><th>LED</th><th>確認状況</th></tr>
+<tr><td><code>atoms3r</code></td><td>M5Stack AtomS3R</td><td>本体のボタン（G41）</td><td>GROVE 端子に外付け（下図）</td><td>実機で動作確認済み</td></tr>
+<tr><td><code>esp32dev</code></td><td>ESP32 開発ボード（ESP32-DevKitC など）</td><td>BOOT ボタン（GPIO0）</td><td>GPIO2。ボード上に LED がなければ、GPIO2 と GND の間に LED と抵抗を外付けする</td><td>実機で動作確認済み（フラッシュ 4 MB のボード）</td></tr>
+</table></div>
+
+<figure>
+<svg viewBox="0 0 720 184" role="img" aria-label="AtomS3RへのLEDのつなぎ方">
+  <rect x="40" y="30" width="170" height="110" rx="12" class="b1"/><text x="125" y="62" class="mid l">AtomS3R</text><text x="125" y="84" class="mid s m">GROVE 端子</text>
+  <circle cx="210" cy="62" r="6" class="f1"/><text x="198" y="67" class="end s">G2</text>
+  <circle cx="210" cy="118" r="6" class="f5"/><text x="198" y="123" class="end s">GND</text>
+  <path d="M216 62H300" class="ln2"/>
+  <rect x="300" y="50" width="90" height="24" rx="3" class="b3"/><text x="345" y="67" class="mid s">抵抗</text>
+  <path d="M390 62H470" class="ln2"/>
+  <path d="M470 42L510 62L470 82Z" class="b2"/><path d="M510 42V82" class="ln2"/>
+  <path d="M492 30L506 16M506 30L520 16" class="ar"/>
+  <text x="490" y="104" class="mid s">LED（足が長い方を抵抗側へ）</text>
+  <path d="M510 62H600V118H216" class="ln2"/>
+  <text x="360" y="170" class="mid s m">G2 → 抵抗（330 Ω〜1 kΩ 程度）→ LED → GND。G2 が High のとき光る</text>
+</svg>
+<figcaption>図11 AtomS3R での LED のつなぎ方</figcaption>
+</figure>
+
+<h3>書き込みと確認</h3>
+
+<pre><code>cd examples/minimal
+pio run -e atoms3r -t upload --upload-port &lt;ポート名&gt;    <span class="cm"># ビルドして書き込む</span>
+pio device monitor --port &lt;ポート名&gt;                     <span class="cm"># ログを見る</span></code></pre>
+
+<div class="note"><b>ボタンが効かないとき</b>
+ボードによっては、基板上のボタン（「PROG」などの印字）が GPIO0 につながっていません。
+そのときは、ジャンパ線で GPIO0 と GND を一瞬つなぐと、ボタンを押したのと同じになります。
+ただし<b>電源を入れるときやリセットのときは、つないだままにしない</b>でください。書き込み待ちのモードで起動して、プログラムが動きません。</div>
+
+<div class="tbl"><table>
+<tr><th>操作</th><th>起こること</th></tr>
+<tr><td>ボタンを短く押す</td><td>LED が 点灯 → 点滅 → 消灯 → 点灯… と切り替わる。押すたびにログが出る</td></tr>
+<tr><td>ボタンを 1 秒以上押し続ける</td><td>同じ指示がもう一度送られる。LED タスクの状態に合わないので捨てられ、<code>discard</code> が 1 増える（点滅を止めた瞬間にタイマの知らせが重なると、もう 1 増えることがある。正常な動作）</td></tr>
+<tr><td>何もしない</td><td>10 秒ごとにタスクの状態の一覧が出る（<a href="#debug">次章</a>）</td></tr>
+</table></div>
+
+<pre><code>I (4315) led_task: on
+[log 2] button_task : button pressed : count=1 led_request=1
+I (4315) button_task: log line 2 written
+I (5435) led_task: blink
+[log 3] button_task : button pressed : count=2 led_request=2
+I (5435) button_task: log line 3 written</code></pre>
+
+<!-- ============================================================ -->
+<h2 id="debug"><span class="no">11</span>動きを確かめる</h2>
+
+<p><code>erf_debug_print_tasks()</code> を呼ぶと、タスクの状態の一覧がシリアルへ出ます。サンプルでは 10 秒ごとに呼んでいます。</p>
+
+<pre><code>id  name              state  pri  stack_free  queue(now/max/len)  send_fail  discard
+0   led_task              4    5        1932      0/  1/ 10                0        3
+1   button_task           2    6        1832      0/  1/ 10                0        0
+2   log_task              2    3        1924      0/  1/ 10                0        0
+heap free : 379032 (min 378952), msg alloc outstanding : 0</code></pre>
+
+<div class="tbl"><table>
+<tr><th>項目</th><th>意味</th><th>こうなっていたら注意</th></tr>
+<tr><td><code>state</code></td><td>いまの状態の番号</td><td>1（INIT）のまま変わらない → 初期化が終わっていない</td></tr>
+<tr><td><code>pri</code></td><td>優先度</td><td>—</td></tr>
+<tr><td><code>stack_free</code></td><td>スタックの残りの最小値 [byte]</td><td>数百を切る → スタックサイズを増やす</td></tr>
+<tr><td><code>queue(now/max/len)</code></td><td>いまたまっている数／これまでの最大／キューの長さ</td><td>最大が長さに近い → 処理が追いついていない</td></tr>
+<tr><td><code>send_fail</code></td><td>このタスクへの送信が失敗した回数</td><td>増えていく → キューがあふれている</td></tr>
+<tr><td><code>discard</code></td><td>捨てたメッセージの数</td><td>思ったより多い → 状態とコマンドが合っていない。「送ったのに動かない」ときはまずここを見る</td></tr>
+<tr><td><code>heap free</code></td><td>ヒープの空き（かっこ内はこれまでの最小）</td><td>減り続ける → メモリの返し忘れ</td></tr>
+<tr><td><code>msg alloc outstanding</code></td><td><code>erf_msg_alloc()</code> で確保して、まだ返していない数</td><td>増え続ける → ポインタ渡しのデータの返し忘れ</td></tr>
+</table></div>
+
+<h3>CPU 使用率も見たいとき</h3>
+
+<p>ビルドフラグに <code>-DERF_DEBUG_CPU_USAGE=1</code> を付けると、タスクごとの CPU 使用率（<code>cpu%</code>）と、コアごとの空き（<code>idle</code>）も出ます。
+サンプルでは <code>platformio.ini</code> のコメントを1行外すだけです。既定では出しません。</p>
+
+<h3>フレームワークのログを静かにしたいとき</h3>
+
+<p>送信失敗などの警告は、タグ <code>erf_msg</code>・<code>erf_task</code> のログとして出ます。多すぎるときは、アプリから出力レベルを変えられます。</p>
+
+<pre><code>esp_log_level_set("erf_msg", ESP_LOG_ERROR);   <span class="cm">// 警告を止めて、エラーだけにする</span></code></pre>
+
+<!-- ============================================================ -->
+<h2 id="rule"><span class="no">12</span>守ること</h2>
+
+<div class="tbl"><table>
+<tr><th>決まり</th><th>理由</th></tr>
+<tr><td>ほかのタスクの変数を直接読み書きしない。メッセージで頼む</td><td>2つのタスクが同時にさわると壊れるため</td></tr>
+<tr><td>処理関数の中で長く待たない（<code>vTaskDelay()</code> で何秒も止まらない）</td><td>その間、そのタスクへのメッセージが全部止まる。待ちたいときはタイマを使う</td></tr>
+<tr><td>返事を待って止まらない</td><td>順番が乱れ、互いに待ち合って止まる原因になる</td></tr>
+<tr><td>ポインタで送ったデータは、送ったあとさわらない</td><td>持ち主が相手に移っているため</td></tr>
+<tr><td><code>erf_msg_alloc()</code> で確保したもの以外をポインタで送らない</td><td>フレームワークが解放するときに壊れる</td></tr>
+<tr><td>1つのコマンドで送るデータの形は1つにする。データが違えばコマンドを分ける</td><td>受け取る側が、届いたデータの形を迷わず確かめられるようにするため</td></tr>
+<tr><td>コマンド 0、状態 0 は使わない</td><td>初期化忘れを見つけるための番号</td></tr>
+<tr><td>タスクの優先度は 20 未満にする</td><td>タイマサービスタスク（優先度 20）より下にして、タイマの知らせを遅らせないため</td></tr>
+<tr><td>送信の戻り値を、大事な送信では確かめる</td><td>キューが満杯だと送れない。どうするかはアプリが決める</td></tr>
+<tr><td>受け取ったデータは、種類と長さを確かめてから使う（<code>erf_msg_check()</code>、<code>erf_msg_get_data()</code>）</td><td>送る側の間違いで、自分のタスクが壊れないようにする</td></tr>
+<tr><td>割り込みの中では処理をせず、<code>erf_msg_send_from_isr()</code> でタスクへ知らせるだけにする</td><td>割り込みが長いと全体が止まる。送れるのは 4 バイトまでの値だけ（ポインタは送れない）</td></tr>
+</table></div>
+
+<h3>割り込みから送るとき</h3>
+
+<p>割り込みの中からは、専用の <code>erf_msg_send_from_isr()</code> を使います。ふつうの <code>erf_msg_send()</code> は割り込みから呼べません。</p>
+
+<pre><code><span class="cm">// 書き方の例(BUTTON_CMD_EDGE はサンプルにないコマンド)</span>
+static void gpio_isr_handler(void *arg)
+{
+    BaseType_t woken = pdFALSE;
+    uint32_t pin = (uint32_t)arg;
+    erf_msg_send_from_isr(TASK_ID_BUTTON, BUTTON_CMD_EDGE,
+                          ERF_MSG_TYPE_U32, &amp;pin, sizeof(pin), &amp;woken);
+    if (woken == pdTRUE)
+    {
+        portYIELD_FROM_ISR();   <span class="cm">// 受け取るタスクをすぐ動かす</span>
+    }
+}</code></pre>
+
+<p>最後の <code>portYIELD_FROM_ISR()</code> を書くと、受け取るタスクが割り込みの直後に動きます（実測で約 13 マイクロ秒）。
+書き忘れても届きますが、受け取るタスクが割り込みと同じコアで動いていると、次の tick まで待たされて最大 1 ms 遅れます。受け取る側では、送り主（<code>src</code>）が「タスクなし」（<code>ERF_TASK_NONE</code>）になります。</p>
+
+<p>関数を取り違えたとき（割り込みから <code>erf_msg_send()</code> を呼ぶ、タスクから <code>erf_msg_send_from_isr()</code> を呼ぶ）は、何も送らずに <code>ERF_ERR_INVALID_STATE</code> が返ります。</p>
+
+<h3>関数を直接呼んでよい場合</h3>
+
+<p>何でもメッセージにする必要はありません。次のようなものは、ふつうの関数として呼んでかまいません。</p>
+
+<ul>
+<li>計算や変換など、どのタスクの状態も変えないもの</li>
+<li>ほかのタスクの状態を<b>読むだけ</b>のもの（<code>erf_task_get_state()</code> など）</li>
+<li>自分のタスクの中の、小さな下請けの関数</li>
+<li>送信用の関数（中身が送信だけのもの）</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="api"><span class="no">13</span>関数の早見表</h2>
+
+<p>使うときは <code>#include "erf.h"</code> の1行で全部読み込めます。くわしい説明は、各ヘッダファイルのコメントにあります。</p>
+
+<h3>メッセージ（erf_msg.h）</h3>
+<div class="tbl"><table>
+<tr><th>関数</th><th>すること</th></tr>
+<tr><td><code>erf_msg_send(to, cmd, type, value, length)</code></td><td>4 バイトまでのデータ（またはデータなし）を送る</td></tr>
+<tr><td><code>erf_msg_send_ptr(to, cmd, data, length)</code></td><td>確保したデータをポインタで送る</td></tr>
+<tr><td><code>erf_msg_send_from_isr(to, cmd, type, value, length, woken)</code></td><td>割り込みの中から送る（4 バイトまでの値だけ）</td></tr>
+<tr><td><code>erf_msg_request(to, cmd, type, value, length, reply_cmd)</code></td><td>返事を頼んで送る</td></tr>
+<tr><td><code>erf_msg_request_ptr(to, cmd, data, length, reply_cmd)</code></td><td>返事を頼んで、ポインタで送る</td></tr>
+<tr><td><code>erf_msg_reply(req, type, value, length)</code></td><td>受け取ったメッセージの送り主へ返事を送る</td></tr>
+<tr><td><code>erf_msg_reply_ptr(req, data, length)</code></td><td>返事をポインタで送る</td></tr>
+<tr><td><code>erf_msg_alloc(size)</code></td><td>ポインタで送るためのメモリを確保する（大きさを指定）</td></tr>
+<tr><td><code>erf_msg_alloc_data(型名)</code></td><td>ポインタで送るためのメモリを確保する（型名を指定）</td></tr>
+<tr><td><code>erf_msg_check(msg, type, length)</code></td><td>受け取ったデータの種類と長さが想定どおりか確かめる</td></tr>
+<tr><td><code>erf_msg_get_data(msg, 型名)</code></td><td>ポインタ渡しのデータを、大きさを確かめて取り出す（違えば <code>NULL</code>）</td></tr>
+<tr><td><code>erf_msg_get_ptr(msg, size)</code></td><td>同上（型名の代わりに大きさを指定）</td></tr>
+<tr><td><code>erf_msg_take(msg)</code></td><td>受け取ったデータを引き取る（自動で解放されなくなる）</td></tr>
+<tr><td><code>erf_msg_data_free(data)</code></td><td>引き取ったデータを返す</td></tr>
+<tr><td><code>erf_msg_receive(self, msg, wait)</code></td><td>自分でループを書くタスクが、メッセージを受け取る</td></tr>
+<tr><td><code>erf_msg_get_alloc_count()</code></td><td>確保して、まだ返していない数を調べる</td></tr>
+</table></div>
+
+<h3>タスク（erf_task.h）</h3>
+<div class="tbl"><table>
+<tr><th>関数</th><th>すること</th></tr>
+<tr><td><code>erf_task_start_all(defs, num)</code></td><td>一覧のタスクをまとめて起動する</td></tr>
+<tr><td><code>erf_task_get_state(id)</code></td><td>タスクのいまの状態を読む</td></tr>
+<tr><td><code>erf_task_get_name(id)</code></td><td>タスクの名前を読む</td></tr>
+<tr><td><code>erf_task_self()</code></td><td>いま動いているタスクの ID を調べる</td></tr>
+</table></div>
+
+<h3>タイマ（erf_timer.h）・デバッグ（erf_debug.h）</h3>
+<div class="tbl"><table>
+<tr><th>関数</th><th>すること</th></tr>
+<tr><td><code>erf_timer_create(owner, cmd, period_ms, reload)</code></td><td>タイマを作る（作っただけでは動かない）</td></tr>
+<tr><td><code>erf_timer_start(timer)</code></td><td>動かす。動作中なら計り直す</td></tr>
+<tr><td><code>erf_timer_stop(timer)</code></td><td>止める</td></tr>
+<tr><td><code>erf_timer_is_current(timer, msg)</code></td><td>届いた「時間です」が、いま動いているタイマからのものかを確かめる</td></tr>
+<tr><td><code>erf_timer_get_retry_count(timer)</code></td><td>届いた「時間です」が、キュー満杯で何回送れなかったあとのものかを調べる</td></tr>
+<tr><td><code>erf_debug_print_tasks()</code></td><td>タスクの状態の一覧を出力する</td></tr>
+<tr><td><code>erf_debug_get_task_stats(id, stats)</code></td><td>送信失敗の回数や捨てた数を、数値で受け取る</td></tr>
+</table></div>
+
+<h3>戻り値（erf_common.h）</h3>
+<div class="tbl"><table>
+<tr><th>値</th><th>意味</th></tr>
+<tr><td><code>ERF_OK</code></td><td>成功</td></tr>
+<tr><td><code>ERF_ERR_QUEUE_FULL</code></td><td>あて先のキューが満杯で送れなかった</td></tr>
+<tr><td><code>ERF_ERR_NOT_FOUND</code></td><td>あて先のタスクが登録されていない</td></tr>
+<tr><td><code>ERF_ERR_INVALID_ARG</code></td><td>引数がおかしい（コマンド 0、長さが 4 バイトを超える、など）</td></tr>
+<tr><td><code>ERF_ERR_NO_MEM</code></td><td>メモリが足りない</td></tr>
+<tr><td><code>ERF_ERR_INVALID_STATE</code></td><td>返事不要のメッセージへ返事を送ろうとした、ID が重なっている、割り込み用とタスク用の送信関数を取り違えた、など</td></tr>
+<tr><td><code>ERF_FAIL</code></td><td>そのほかの失敗</td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="trouble"><span class="no">14</span>困ったとき</h2>
+
+<div class="tbl"><table>
+<tr><th>症状</th><th>確かめること</th></tr>
+<tr><td>送ったのに何も起きない</td><td>一覧の <code>discard</code> が増えていないか。増えていれば、相手の状態ではそのコマンドの欄が空になっている。<code>state</code> の値と状態遷移テーブルを見比べる</td></tr>
+<tr><td>送信が <code>ERF_ERR_QUEUE_FULL</code> になる</td><td>相手の処理関数が長く止まっていないか。<code>queue</code> の最大値を見て、キューの長さ（<code>queue_len</code>）を見直す</td></tr>
+<tr><td>送信が <code>ERF_ERR_NOT_FOUND</code> になる</td><td>相手のタスクが起動の一覧に入っているか。タスク ID が合っているか</td></tr>
+<tr><td>起動が <code>ERF_ERR_INVALID_STATE</code> で失敗する</td><td>同じタスク ID の定義が2つないか。すでに起動したタスクを、もう一度起動しようとしていないか</td></tr>
+<tr><td>起動が <code>ERF_ERR_INVALID_ARG</code> で失敗する</td><td>タスク定義に、状態遷移テーブルと <code>on_message</code> の<b>どちらか一方だけ</b>が書かれているか。ID が上限（既定 32）未満か</td></tr>
+<tr><td>タイマが作れない（<code>NULL</code> が返る）</td><td>時間が 1 tick 未満になっていないか。コマンドが 0 になっていないか。届け先のタスクが起動済みか（タスクの初期化 <code>on_init</code> で作る）</td></tr>
+<tr><td>タスクの <code>state</code> が 1（INIT）のまま</td><td>初期化（<code>on_init</code>）でエラーになっていないか。サンプルでは、タイマが作れなかったときに INIT のまま残して気づけるようにしている</td></tr>
+<tr><td><code>msg alloc outstanding</code> が増え続ける</td><td><code>erf_msg_take()</code> で引き取ったデータを、<code>erf_msg_data_free()</code> で返しているか</td></tr>
+<tr><td>ときどきリセットする</td><td><code>stack_free</code> が小さいタスクがないか</td></tr>
+<tr><td>C++ のファイルでタスク定義がコンパイルできない</td><td>タスク定義の項目を、<b>全部・宣言の順番どおり</b>に書く（使わない項目は <code>NULL</code> や 0 を書く）</td></tr>
+</table></div>
+
+<p>必要な環境、動作を確認したボード、検証していない条件は、リポジトリの <code>README.md</code> にまとめてあります。関数ごとのくわしい仕様は、各ヘッダファイルのコメントを見てください。</p>
+
+<footer>eava RTOS Framework for ESP32 ・ 解説資料（後編） ・ Copyright (c) 2026 eava,LLC.</footer>
+</main>
+</body>
+</html>

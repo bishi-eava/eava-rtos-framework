@@ -1,0 +1,107 @@
+/* eava RTOS Framework for ESP32 - 解説ページ共通スタイル */
+:root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --fg: #1c2330;
+    --fg2: #5b6575;
+    --line: #cfd6e0;
+    --code: #f0f2f6;
+    --c1: #2563eb;  --c1bg: #dbe7ff;   /* 青 : タスク・主役 */
+    --c2: #15803d;  --c2bg: #d8f3e0;   /* 緑 : 正常・受け付け */
+    --c3: #c2410c;  --c3bg: #ffe6d5;   /* 橙 : 注意・タイマ */
+    --c4: #7c3aed;  --c4bg: #ebe2ff;   /* 紫 : フレームワーク */
+    --c5: #6b7280;  --c5bg: #e7eaef;   /* 灰 : 待機・破棄 */
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #12161d;
+        --card: #1b212b;
+        --fg: #e6eaf0;
+        --fg2: #9aa5b5;
+        --line: #3a4352;
+        --code: #232a36;
+        --c1: #7aa7ff;  --c1bg: #1d3260;
+        --c2: #5fd18a;  --c2bg: #17402a;
+        --c3: #ff9d66;  --c3bg: #4a2a17;
+        --c4: #b79bff;  --c4bg: #35275c;
+        --c5: #9aa5b5;  --c5bg: #2c3441;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    line-height: 1.85;
+    font-size: 16px;
+}
+main { max-width: 860px; margin: 0 auto; padding: 0 16px 80px; }
+header.top { background: var(--card); border-bottom: 1px solid var(--line); padding: 36px 16px 28px; margin-bottom: 8px; }
+header.top > div { max-width: 860px; margin: 0 auto; }
+header.top .kicker { color: var(--c4); font-weight: 700; font-size: 14px; letter-spacing: .04em; }
+h1 { font-size: 30px; line-height: 1.35; margin: 6px 0 10px; }
+header.top p { margin: 0; color: var(--fg2); }
+h2 { font-size: 23px; line-height: 1.4; margin: 64px 0 14px; padding-top: 8px; border-top: 3px solid var(--c1); }
+h2 .no { color: var(--c1); margin-right: 10px; }
+h3 { font-size: 18px; margin: 34px 0 8px; }
+p { margin: 10px 0; }
+a { color: var(--c1); }
+code { background: var(--code); border-radius: 4px; padding: 1px 5px; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: .9em; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; line-height: 1.55; font-size: 13.5px; }
+pre code { background: none; padding: 0; font-size: inherit; }
+pre .cm { color: var(--fg2); }
+nav.toc { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 20px; margin: 24px 0; }
+nav.toc b { display: block; margin-bottom: 4px; }
+nav.toc ol { margin: 0; padding-left: 22px; columns: 2; column-gap: 32px; }
+nav.toc li { break-inside: avoid; }
+@media (max-width: 600px) { nav.toc ol { columns: 1; } h1 { font-size: 25px; } }
+figure { margin: 20px 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 12px 10px; overflow-x: auto; }
+figure svg { display: block; width: 100%; min-width: 600px; height: auto; }
+figcaption { color: var(--fg2); font-size: 14px; text-align: center; margin-top: 8px; line-height: 1.6; }
+.note, .warn, .point { border-radius: 10px; padding: 12px 16px; margin: 18px 0; border-left: 5px solid; background: var(--card); }
+.point { border-color: var(--c2); }
+.note { border-color: var(--c1); }
+.warn { border-color: var(--c3); }
+.note > b:first-child, .warn > b:first-child, .point > b:first-child { display: block; }
+.tbl { overflow-x: auto; margin: 16px 0; }
+table { border-collapse: collapse; width: 100%; background: var(--card); font-size: 15px; }
+th, td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; line-height: 1.6; }
+th { background: var(--code); white-space: nowrap; }
+td.ok { background: var(--c2bg); text-align: center; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; }
+td.ng { background: var(--c5bg); color: var(--fg2); text-align: center; font-size: 13.5px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 18px 0; }
+.cards > div { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+.cards > div b { display: block; color: var(--c1); }
+.steps { counter-reset: step; list-style: none; padding: 0; }
+.steps > li { counter-increment: step; position: relative; padding-left: 46px; margin: 26px 0; }
+.steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--c1); color: #fff; font-weight: 700; text-align: center; line-height: 32px; }
+.steps > li > b:first-child { font-size: 17px; }
+footer { color: var(--fg2); font-size: 14px; border-top: 1px solid var(--line); margin-top: 60px; padding-top: 16px; }
+
+/* ---- 図(SVG)共通 ---- */
+svg text { font-family: inherit; fill: var(--fg); font-size: 14px; }
+svg .s { font-size: 12px; }
+svg .l { font-size: 16px; font-weight: 700; }
+svg .m { fill: var(--fg2); }
+svg .w { fill: #fff; }
+svg .mid { text-anchor: middle; }
+svg .end { text-anchor: end; }
+svg .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+svg .bx { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+svg .b1 { fill: var(--c1bg); stroke: var(--c1); stroke-width: 1.5; }
+svg .b2 { fill: var(--c2bg); stroke: var(--c2); stroke-width: 1.5; }
+svg .b3 { fill: var(--c3bg); stroke: var(--c3); stroke-width: 1.5; }
+svg .b4 { fill: var(--c4bg); stroke: var(--c4); stroke-width: 1.5; }
+svg .b5 { fill: var(--c5bg); stroke: var(--c5); stroke-width: 1.5; }
+svg .f1 { fill: var(--c1); } svg .f2 { fill: var(--c2); } svg .f3 { fill: var(--c3); } svg .f4 { fill: var(--c4); } svg .f5 { fill: var(--c5); }
+svg .t1 { fill: var(--c1); } svg .t2 { fill: var(--c2); } svg .t3 { fill: var(--c3); } svg .t4 { fill: var(--c4); }
+svg .ar { stroke: var(--fg2); stroke-width: 1.8; fill: none; marker-end: url(#ah); }
+svg .ar1 { stroke: var(--c1); stroke-width: 2; fill: none; marker-end: url(#ah1); }
+svg .ar3 { stroke: var(--c3); stroke-width: 2; fill: none; marker-end: url(#ah3); }
+svg .dash { stroke-dasharray: 5 4; }
+svg .ln { stroke: var(--line); stroke-width: 1.5; fill: none; }
+svg .ln2 { stroke: var(--fg2); stroke-width: 1.5; fill: none; }
+svg #ah path { fill: var(--fg2); } svg #ah1 path { fill: var(--c1); } svg #ah3 path { fill: var(--c3); }
+svg.defs { position: absolute; width: 0; height: 0; min-width: 0; }
